@@ -54,15 +54,41 @@ class YOLODetector:
                 return "cpu"
         return "cpu"
 
-    def set_device(self, new_device: str) -> str:
-        """Switch device between CPU and MPS dynamically."""
-        validated = self._validate_device(new_device)
-        self.device = validated
-        logger.info(f"Detector active device switched to: {self.device.upper()}")
-        return self.device
+    def set_device(self, new_device: str) -> Tuple[bool, str, str]:
+        """Switch device between CPU and MPS dynamically with safety verification.
 
-    def toggle_device(self) -> str:
-        """Toggle between CPU and MPS."""
+        Returns:
+            Tuple of (success: bool, current_device: str, status_message: str)
+        """
+        requested = new_device.lower().strip()
+        if requested == "mps":
+            if not torch.backends.mps.is_available():
+                msg = "MPS is not available on this macOS system."
+                logger.warning(msg)
+                return False, self.device, msg
+
+            # Safety test: verify model can run a forward pass on MPS without errors
+            try:
+                if self.model is not None:
+                    dummy_test = np.zeros((64, 64, 3), dtype=np.uint8)
+                    self.model(dummy_test, device="mps", verbose=False)
+                self.device = "mps"
+                msg = "Switched to MPS (Apple Silicon GPU)"
+                logger.info(f"Detector active device: {msg}")
+                return True, "mps", msg
+            except Exception as e:
+                msg = f"MPS switch failed ({e}). Reverted to CPU."
+                logger.error(msg)
+                self.device = "cpu"
+                return False, "cpu", msg
+        else:
+            self.device = "cpu"
+            msg = "Switched to CPU"
+            logger.info(f"Detector active device: {msg}")
+            return True, "cpu", msg
+
+    def toggle_device(self) -> Tuple[bool, str, str]:
+        """Toggle between CPU and MPS with validation."""
         next_dev = "mps" if self.device == "cpu" else "cpu"
         return self.set_device(next_dev)
 
@@ -157,9 +183,11 @@ class YOLODetector:
         fps: Optional[float] = None,
         latency_ms: Optional[float] = None,
         conf_threshold: Optional[float] = None,
+        status_toast: Optional[str] = None,
+        toast_color: Tuple[int, int, int] = (0, 255, 200),
     ) -> np.ndarray:
         """
-        Render crisp bounding boxes, labels, and HUD overlays onto the frame.
+        Render crisp bounding boxes, labels, HUD overlays, and toast notifications onto the frame.
         """
         annotated = frame.copy()
         h, w = annotated.shape[:2]
@@ -227,6 +255,29 @@ class YOLODetector:
         count_str = f"Objects: {len(detections)}"
         stats_text = f"{count_str} | {conf_str} | Model: {self.model_name}"
         cv2.putText(annotated, stats_text, (20, 78), font, 0.42, (180, 200, 220), 1, cv2.LINE_AA)
+
+        # Draw toast banner notification if active
+        if status_toast:
+            font_scale_t = 0.50
+            (tw_t, th_t), _ = cv2.getTextSize(status_toast, font, font_scale_t, 1)
+            t_pad_x, t_pad_y = 10, 7
+            tx1, ty1 = 10, 115
+            tx2, ty2 = tx1 + tw_t + t_pad_x * 2, ty1 + th_t + t_pad_y * 2
+            # Draw semi-transparent card
+            toast_overlay = annotated.copy()
+            cv2.rectangle(toast_overlay, (tx1, ty1), (tx2, ty2), (18, 22, 26), -1)
+            cv2.addWeighted(toast_overlay, 0.85, annotated, 0.15, 0, annotated)
+            cv2.rectangle(annotated, (tx1, ty1), (tx2, ty2), toast_color, 2)
+            cv2.putText(
+                annotated,
+                status_toast,
+                (tx1 + t_pad_x, ty1 + th_t + t_pad_y - 2),
+                font,
+                font_scale_t,
+                toast_color,
+                1,
+                cv2.LINE_AA,
+            )
 
         # Draw controls bar at the bottom
         bar_h = 28

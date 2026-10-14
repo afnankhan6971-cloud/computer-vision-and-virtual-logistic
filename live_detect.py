@@ -12,6 +12,7 @@ import logging
 from pathlib import Path
 import sys
 import time
+from typing import Optional, Tuple
 import cv2
 
 from src.camera import CameraManager, CameraError
@@ -179,11 +180,44 @@ def run_live_detection(
     fps = 0.0
     fps_frame_count = 0
     total_frames = 0
+    seq_counter = 0
+
+    # Key debouncing cooldowns (in seconds)
+    last_action_times = {
+        "device": 0.0,
+        "snapshot": 0.0,
+        "conf": 0.0,
+    }
+    COOLDOWN_DEVICE = 0.35
+    COOLDOWN_SNAPSHOT = 0.40
+    COOLDOWN_CONF = 0.12
+
+    # On-screen toast banner state
+    toast_message = ""
+    toast_expire_time = 0.0
+    toast_color = (0, 255, 200)
+
+    def set_toast(msg: str, color: Tuple[int, int, int] = (0, 255, 200), duration_sec: float = 2.0):
+        nonlocal toast_message, toast_expire_time, toast_color
+        toast_message = msg
+        toast_expire_time = time.perf_counter() + duration_sec
+        toast_color = color
+
+    # Initial welcome toast
+    set_toast(f"Active Device: {detector.device.upper()} | Conf: {conf_threshold:.2f}", (0, 230, 255), 2.5)
 
     logger.info("Live detection loop running. Focus OpenCV window and press 'q' to quit.")
 
     try:
         while True:
+            # Check if OpenCV window was closed via OS window manager (red 'X' button)
+            try:
+                if cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE) < 1:
+                    logger.info("Window close event detected via window manager.")
+                    break
+            except Exception:
+                pass
+
             ret, frame = camera.read_frame()
             if not ret or frame is None:
                 logger.error("Failed to read frame from camera. Exiting detection loop.")
@@ -207,6 +241,9 @@ def run_live_detection(
                 fps_frame_count = 0
                 fps_prev_time = now
 
+            # Determine active toast
+            active_toast = toast_message if now < toast_expire_time else None
+
             # Annotate frame
             annotated_frame = detector.annotate(
                 frame,
@@ -214,40 +251,72 @@ def run_live_detection(
                 fps=fps,
                 latency_ms=latency_ms,
                 conf_threshold=conf_threshold,
+                status_toast=active_toast,
+                toast_color=toast_color,
             )
 
             cv2.imshow(window_name, annotated_frame)
 
-            key = cv2.waitKey(1) & 0xFF
+            # Poll keyboard event from active OpenCV window
+            raw_key = cv2.waitKey(1)
+            key = raw_key & 0xFF if raw_key != -1 else -1
 
-            # [Q] or [ESC] -> Exit
-            if key == ord("q") or key == 27:
-                logger.info("Exit triggered by user.")
-                break
+            if key != -1:
+                now_act = time.perf_counter()
 
-            # [M] -> Toggle device between CPU and MPS
-            elif key == ord("m") or key == ord("M"):
-                new_dev = detector.toggle_device()
-                logger.info(f"Active inference device toggled to: {new_dev.upper()}")
+                # [Q] or [ESC] -> Exit safely
+                if key in (ord("q"), ord("Q"), 27):
+                    logger.info("Exit triggered by user keypress ('q' / ESC).")
+                    break
 
-            # [+] or [=] -> Increase confidence threshold
-            elif key == ord("+") or key == ord("="):
-                conf_threshold = min(0.95, conf_threshold + 0.05)
-                logger.info(f"Confidence threshold increased to: {conf_threshold:.2f}")
+                # [M] -> Toggle device between CPU and MPS (with cooldown)
+                elif key in (ord("m"), ord("M")):
+                    if now_act - last_action_times["device"] >= COOLDOWN_DEVICE:
+                        last_action_times["device"] = now_act
+                        success, current_dev, status_msg = detector.toggle_device()
+                        if success:
+                            set_toast(f"[DEVICE] {status_msg}", (0, 255, 200), 2.0)
+                        else:
+                            set_toast(f"[DEVICE ERROR] {status_msg}", (0, 70, 255), 3.0)
 
-            # [-] or [_] -> Decrease confidence threshold
-            elif key == ord("-") or key == ord("_"):
-                conf_threshold = max(0.05, conf_threshold - 0.05)
-                logger.info(f"Confidence threshold decreased to: {conf_threshold:.2f}")
+                # [+] or [=] -> Increase confidence threshold (0.01 - 0.99)
+                elif key in (ord("+"), ord("=")):
+                    if now_act - last_action_times["conf"] >= COOLDOWN_CONF:
+                        last_action_times["conf"] = now_act
+                        new_conf = round(min(0.99, conf_threshold + 0.05), 2)
+                        if new_conf != conf_threshold:
+                            conf_threshold = new_conf
+                            logger.info(f"Confidence threshold increased to: {conf_threshold:.2f}")
+                            set_toast(f"[CONFIDENCE] Increased to {conf_threshold:.2f}", (0, 230, 255), 1.5)
+                        else:
+                            set_toast("[CONFIDENCE] Maximum limit reached (0.99)", (0, 165, 255), 1.5)
 
-            # [S] -> Save Snapshot
-            elif key == ord("s") or key == ord("S"):
-                ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-                snap_path = snapshot_dir / f"snapshot_{ts}.jpg"
-                cv2.imwrite(str(snap_path), annotated_frame)
-                logger.info(
-                    f"Saved snapshot to '{snap_path}' ({len(detections)} detections)."
-                )
+                # [-] or [_] -> Decrease confidence threshold (0.01 - 0.99)
+                elif key in (ord("-"), ord("_")):
+                    if now_act - last_action_times["conf"] >= COOLDOWN_CONF:
+                        last_action_times["conf"] = now_act
+                        new_conf = round(max(0.01, conf_threshold - 0.05), 2)
+                        if new_conf != conf_threshold:
+                            conf_threshold = new_conf
+                            logger.info(f"Confidence threshold decreased to: {conf_threshold:.2f}")
+                            set_toast(f"[CONFIDENCE] Decreased to {conf_threshold:.2f}", (0, 230, 255), 1.5)
+                        else:
+                            set_toast("[CONFIDENCE] Minimum limit reached (0.01)", (0, 165, 255), 1.5)
+
+                # [S] -> Save Snapshot (with cooldown and unique timestamped filename)
+                elif key in (ord("s"), ord("S")):
+                    if now_act - last_action_times["snapshot"] >= COOLDOWN_SNAPSHOT:
+                        last_action_times["snapshot"] = now_act
+                        seq_counter += 1
+                        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+                        snap_name = f"snapshot_{ts}_{seq_counter:03d}.jpg"
+                        snap_path = snapshot_dir / snap_name
+                        cv2.imwrite(str(snap_path), annotated_frame)
+                        abs_path = snap_path.resolve()
+                        logger.info(
+                            f"Saved snapshot to '{abs_path}' ({len(detections)} detections)."
+                        )
+                        set_toast(f"[SAVED] {snap_name}", (0, 255, 0), 2.5)
 
             if max_frames > 0 and total_frames >= max_frames:
                 logger.info(f"Reached specified max frames ({max_frames}). Exiting live detection.")
@@ -260,6 +329,7 @@ def run_live_detection(
         return 1
     finally:
         camera.release()
+        cv2.destroyAllWindows()
         logger.info("Camera released and display windows closed.")
 
     return 0
