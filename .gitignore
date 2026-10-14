@@ -1,0 +1,30 @@
+# Virtual Environment
+.venv/
+env/
+venv/
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+
+# YOLO model weights, datasets, & runs
+*.pt
+*.onnx
+runs/
+datasets/
+
+# Output snapshots
+snapshots/
+*.jpg
+*.png
+
+# macOS system files
+.DS_Store
+
+# IDE configurations
+.idea/
+.vscode/
+*.swp
