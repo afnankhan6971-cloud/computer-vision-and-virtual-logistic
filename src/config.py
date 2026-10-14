@@ -31,6 +31,29 @@ class AppConfig:
     # Directory for snapshots
     snapshot_dir: Path = Path("snapshots")
 
+    # Phase 2.1: ArUco Reference Marker & Calibration settings
+    aruco_dict_name: str = "DICT_6X6_250"
+    default_marker_id: int = 23
+    markers_dir: Path = Path("markers")
+    calibration_frames_dir: Path = Path("calibration_frames")
+
+
+# Provisional metadata from Apple technical specifications (13-inch MacBook Air M2)
+# IMPORTANT: This metadata is for provisional comparison only and MUST NOT be used
+# as ground truth or used to silently scale/force camera measurements.
+MACBOOK_AIR_M2_PROVISIONAL_SPECS = {
+    "model": "MacBook Air 13-inch (M2, 2022)",
+    "published_width_cm": 30.41,
+    "published_depth_cm": 21.50,
+    "published_height_cm": 1.13,
+    "display_diagonal_inches": 13.6,
+    "weight_kg": 1.24,
+    "disclaimer": (
+        "Provisional reference metadata from Apple published specifications. "
+        "Must NOT be treated as verified ground truth without physical measurement."
+    ),
+}
+
 
 # Common COCO classes that appear in logistics/office/warehouse testing
 LOGISTICS_RELEVANT_CLASSES = {

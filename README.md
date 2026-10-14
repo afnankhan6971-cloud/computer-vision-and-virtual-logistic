@@ -168,3 +168,45 @@ macOS enforces strict sandboxing for camera access:
 ### 4. Apple Silicon MPS vs CPU
 - **CPU (Default):** Extremely fast on M2 (~18–25 ms per frame for YOLOv8n) with zero GPU warmup overhead and maximum compatibility.
 - **MPS (Metal Performance Shaders):** Uses the Apple Silicon GPU. First frame has slight shader compilation overhead (~1-2 seconds), followed by high-throughput inference.
+
+---
+
+## 📐 Phase 2.1: Reference Marker & Camera Calibration
+
+Phase 2.1 prepares the visual scaling foundation for future dimension estimation:
+- **ArUco Marker Generation:** Generates reference markers (default: `DICT_6X6_250`, ID `23`) with white quiet-zone margins and verification metadata.
+- **Sub-Pixel Marker Detection:** Extracts corners with sub-pixel refinement (`cv2.cornerSubPix`) and computes real-time side lengths, width, and height in **pixels (`px`)**.
+- **Calibration Checkerboard Preparation:** Generates a 9x6 checkerboard pattern (8x5 interior corners) and provides a non-fabricating calibration workflow requiring at least 10 valid captures before computing intrinsic matrices.
+- **Strict Measurement Policy:** **All reported dimensions remain in pixels** until physical scale is measured with a verified tool.
+
+### Phase 2.1 Usage:
+
+#### 1. Generate Printable Marker & Checkerboard:
+```bash
+python generate_marker.py --checkerboard
+```
+Outputs:
+- `markers/aruco_marker_id23_DICT_6X6_250.png`: Display full-screen on your phone or print on standard paper.
+- `markers/checkerboard_calibration_pattern.png`: Printable calibration sheet for camera distortion correction.
+
+#### 2. Run Automated Marker & Calibration Tests:
+```bash
+python test_aruco.py
+```
+Verifies all 10 OpenCV ArUco dictionaries, synthetic marker detection, checkerboard corner extraction, and refusal to fabricate calibration without sufficient real frames.
+
+#### 3. Run Live Webcam Marker Detection:
+```bash
+python calibration_test.py
+```
+- Hold the generated marker (on your phone screen or paper) in front of your built-in FaceTime HD camera.
+- The HUD will shift from amber **`[ SEARCHING FOR ARUCO MARKER ]`** to bright neon green **`[ MARKER #23 DETECTED ]`** with live pixel dimensions.
+- **Keyboard Controls in `calibration_test.py`:**
+  - **`Q`** / **`ESC`**: Quit and safely release the camera.
+  - **`S`**: Save an annotated snapshot to `snapshots/`.
+  - **`D`**: Cycle active dictionary (`DICT_6X6_250` → `DICT_4X4_50` → `DICT_5X5_100`).
+  - **`C`**: Capture a calibration frame to `calibration_frames/` (validates checkerboard corners).
+
+#### 4. Hardware Reference Metadata Note:
+Apple's published dimensions for the 13-inch MacBook Air M2 (`30.41 cm` W x `21.50 cm` D x `1.13 cm` H) are documented in [`src/config.py`](file:///Users/afnankhan/Downloads/virtual-logistics/src/config.py) for provisional comparison only and are **never** used as ground truth or used to force camera results.
+
