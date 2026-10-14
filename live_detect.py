@@ -182,7 +182,8 @@ def run_live_detection(
     total_frames = 0
     seq_counter = 0
 
-    # Key debouncing cooldowns (in seconds)
+    # Key state-transition debouncing tracking
+    prev_raw_key = -1
     last_action_times = {
         "device": 0.0,
         "snapshot": 0.0,
@@ -190,7 +191,7 @@ def run_live_detection(
     }
     COOLDOWN_DEVICE = 0.35
     COOLDOWN_SNAPSHOT = 0.40
-    COOLDOWN_CONF = 0.12
+    COOLDOWN_CONF = 0.15
 
     # On-screen toast banner state
     toast_message = ""
@@ -257,55 +258,101 @@ def run_live_detection(
 
             cv2.imshow(window_name, annotated_frame)
 
-            # Poll keyboard event from active OpenCV window
-            raw_key = cv2.waitKey(1)
-            key = raw_key & 0xFF if raw_key != -1 else -1
+            # Poll keyboard event from active OpenCV window using waitKeyEx (captures extended key codes)
+            raw_key = cv2.waitKeyEx(1)
 
-            if key != -1:
+            if raw_key == -1:
+                # Key has been released
+                prev_raw_key = -1
+            else:
+                key_byte = raw_key & 0xFF
+                char_str = repr(chr(key_byte)) if 32 <= key_byte <= 126 else "special"
+                is_repeat = (raw_key == prev_raw_key)
                 now_act = time.perf_counter()
 
-                # [Q] or [ESC] -> Exit safely
-                if key in (ord("q"), ord("Q"), 27):
-                    logger.info("Exit triggered by user keypress ('q' / ESC).")
+                # Action classifiers:
+                # 1. Exit: Q, q, or ESC (27)
+                is_quit = raw_key in (27, ord("q"), ord("Q")) or key_byte in (27, ord("q"), ord("Q"))
+
+                # 2. Device: M, m, D, d
+                is_device = raw_key in (ord("m"), ord("M"), ord("d"), ord("D")) or key_byte in (ord("m"), ord("M"), ord("d"), ord("D"))
+
+                # 3. Confidence Increase: '+', '=', ']', or macOS Up Arrow (63232, 0xF700, 2490368)
+                is_conf_up = (
+                    raw_key in (ord("+"), ord("="), ord("]"), 63232, 0xF700, 2490368, 82)
+                    or key_byte in (ord("+"), ord("="), ord("]"))
+                )
+
+                # 4. Confidence Decrease: '-', '_', '[', or macOS Down Arrow (63233, 0xF701, 2621440)
+                is_conf_down = (
+                    raw_key in (ord("-"), ord("_"), ord("["), 63233, 0xF701, 2621440, 84)
+                    or key_byte in (ord("-"), ord("_"), ord("["))
+                )
+
+                # 5. Snapshot: S, s, C, c
+                is_snapshot = raw_key in (ord("s"), ord("S"), ord("c"), ord("C")) or key_byte in (ord("s"), ord("S"), ord("c"), ord("C"))
+
+                # Diagnostic logging for every keypress
+                if is_quit:
+                    action_name = "Quit Application"
+                elif is_device:
+                    action_name = "Toggle Device (CPU/MPS)"
+                elif is_conf_up:
+                    action_name = f"Confidence Increase (+0.05, target: {round(min(0.99, conf_threshold + 0.05), 2)})"
+                elif is_conf_down:
+                    action_name = f"Confidence Decrease (-0.05, target: {round(max(0.01, conf_threshold - 0.05), 2)})"
+                elif is_snapshot:
+                    action_name = "Save Snapshot"
+                else:
+                    action_name = "Ignored (Unmapped Key)"
+
+                logger.info(
+                    f"[KEY EVENT] raw={raw_key} (hex: 0x{raw_key:X}) byte={key_byte} ({char_str}) -> Action: {action_name}"
+                )
+
+                # Execute Classified Actions:
+                if is_quit:
+                    logger.info("Exit confirmed by user keypress.")
                     break
 
-                # [M] -> Toggle device between CPU and MPS (with cooldown)
-                elif key in (ord("m"), ord("M")):
-                    if now_act - last_action_times["device"] >= COOLDOWN_DEVICE:
+                elif is_device:
+                    # Require physical key release before toggling again (prevents rapid chatter)
+                    if (not is_repeat) and (now_act - last_action_times["device"] >= COOLDOWN_DEVICE):
                         last_action_times["device"] = now_act
                         success, current_dev, status_msg = detector.toggle_device()
                         if success:
-                            set_toast(f"[DEVICE] {status_msg}", (0, 255, 200), 2.0)
+                            set_toast(f"[DEVICE] {status_msg}", (0, 255, 120), 2.5)
                         else:
                             set_toast(f"[DEVICE ERROR] {status_msg}", (0, 70, 255), 3.0)
+                    prev_raw_key = raw_key
 
-                # [+] or [=] -> Increase confidence threshold (0.01 - 0.99)
-                elif key in (ord("+"), ord("=")):
-                    if now_act - last_action_times["conf"] >= COOLDOWN_CONF:
+                elif is_conf_up:
+                    if (not is_repeat) or (now_act - last_action_times["conf"] >= COOLDOWN_CONF):
                         last_action_times["conf"] = now_act
                         new_conf = round(min(0.99, conf_threshold + 0.05), 2)
                         if new_conf != conf_threshold:
                             conf_threshold = new_conf
-                            logger.info(f"Confidence threshold increased to: {conf_threshold:.2f}")
-                            set_toast(f"[CONFIDENCE] Increased to {conf_threshold:.2f}", (0, 230, 255), 1.5)
+                            logger.info(f"Confidence threshold updated to: {conf_threshold:.2f}")
+                            set_toast(f"[CONFIDENCE] Increased to {conf_threshold:.2f}", (0, 220, 255), 1.5)
                         else:
                             set_toast("[CONFIDENCE] Maximum limit reached (0.99)", (0, 165, 255), 1.5)
+                    prev_raw_key = raw_key
 
-                # [-] or [_] -> Decrease confidence threshold (0.01 - 0.99)
-                elif key in (ord("-"), ord("_")):
-                    if now_act - last_action_times["conf"] >= COOLDOWN_CONF:
+                elif is_conf_down:
+                    if (not is_repeat) or (now_act - last_action_times["conf"] >= COOLDOWN_CONF):
                         last_action_times["conf"] = now_act
                         new_conf = round(max(0.01, conf_threshold - 0.05), 2)
                         if new_conf != conf_threshold:
                             conf_threshold = new_conf
-                            logger.info(f"Confidence threshold decreased to: {conf_threshold:.2f}")
-                            set_toast(f"[CONFIDENCE] Decreased to {conf_threshold:.2f}", (0, 230, 255), 1.5)
+                            logger.info(f"Confidence threshold updated to: {conf_threshold:.2f}")
+                            set_toast(f"[CONFIDENCE] Decreased to {conf_threshold:.2f}", (0, 220, 255), 1.5)
                         else:
                             set_toast("[CONFIDENCE] Minimum limit reached (0.01)", (0, 165, 255), 1.5)
+                    prev_raw_key = raw_key
 
-                # [S] -> Save Snapshot (with cooldown and unique timestamped filename)
-                elif key in (ord("s"), ord("S")):
-                    if now_act - last_action_times["snapshot"] >= COOLDOWN_SNAPSHOT:
+                elif is_snapshot:
+                    # Require physical key release before saving another snapshot
+                    if (not is_repeat) and (now_act - last_action_times["snapshot"] >= COOLDOWN_SNAPSHOT):
                         last_action_times["snapshot"] = now_act
                         seq_counter += 1
                         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -313,10 +360,11 @@ def run_live_detection(
                         snap_path = snapshot_dir / snap_name
                         cv2.imwrite(str(snap_path), annotated_frame)
                         abs_path = snap_path.resolve()
-                        logger.info(
-                            f"Saved snapshot to '{abs_path}' ({len(detections)} detections)."
-                        )
+                        logger.info(f"Saved snapshot to: '{abs_path}' ({len(detections)} detections).")
                         set_toast(f"[SAVED] {snap_name}", (0, 255, 0), 2.5)
+                    prev_raw_key = raw_key
+                else:
+                    prev_raw_key = raw_key
 
             if max_frames > 0 and total_frames >= max_frames:
                 logger.info(f"Reached specified max frames ({max_frames}). Exiting live detection.")

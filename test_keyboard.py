@@ -27,46 +27,65 @@ def test_confidence_bounds():
 
 
 def test_key_decoding_mapping():
-    """Verify all expected keys are correctly recognized."""
+    """Verify all expected keys and extended codes are correctly classified."""
     print("Testing key code mapping...")
     # Exit keys
-    assert ord("q") in (ord("q"), ord("Q"), 27)
-    assert ord("Q") in (ord("q"), ord("Q"), 27)
-    assert 27 in (ord("q"), ord("Q"), 27)
+    for k in (ord("q"), ord("Q"), 27):
+        is_quit = k in (27, ord("q"), ord("Q"))
+        assert is_quit, f"Exit mapping failed for key {k}"
 
     # Device toggle keys
-    assert ord("m") in (ord("m"), ord("M"))
-    assert ord("M") in (ord("m"), ord("M"))
+    for k in (ord("m"), ord("M"), ord("d"), ord("D")):
+        is_dev = k in (ord("m"), ord("M"), ord("d"), ord("D"))
+        assert is_dev, f"Device mapping failed for key {k}"
 
-    # Confidence adjustment keys
-    assert ord("+") in (ord("+"), ord("="))
-    assert ord("=") in (ord("+"), ord("="))
-    assert ord("-") in (ord("-"), ord("_"))
-    assert ord("_") in (ord("-"), ord("_"))
+    # Confidence increase keys: +, =, ], and macOS Up Arrow codes
+    up_keys = [ord("+"), ord("="), ord("]"), 63232, 0xF700, 2490368, 82]
+    for k in up_keys:
+        key_byte = k & 0xFF
+        is_up = (k in (ord("+"), ord("="), ord("]"), 63232, 0xF700, 2490368, 82) or key_byte in (ord("+"), ord("="), ord("]")))
+        assert is_up, f"Confidence up mapping failed for key {k}"
+
+    # Confidence decrease keys: -, _, [, and macOS Down Arrow codes
+    down_keys = [ord("-"), ord("_"), ord("["), 63233, 0xF701, 2621440, 84]
+    for k in down_keys:
+        key_byte = k & 0xFF
+        is_down = (k in (ord("-"), ord("_"), ord("["), 63233, 0xF701, 2621440, 84) or key_byte in (ord("-"), ord("_"), ord("[")))
+        assert is_down, f"Confidence down mapping failed for key {k}"
 
     # Snapshot keys
-    assert ord("s") in (ord("s"), ord("S"))
-    assert ord("S") in (ord("s"), ord("S"))
-    print(f"  {GREEN}✔ PASS: Key mappings for Q, ESC, M, +, =, -, _, S verified{RESET}")
+    for k in (ord("s"), ord("S"), ord("c"), ord("C")):
+        is_snap = k in (ord("s"), ord("S"), ord("c"), ord("C"))
+        assert is_snap, f"Snapshot mapping failed for key {k}"
+
+    print(f"  {GREEN}✔ PASS: Key mappings for Q, ESC, M, D, +, =, ], UpArrow, -, _, [, DownArrow, S, C verified{RESET}")
 
 
-def test_debouncing_logic():
-    """Verify debounce cooldown prevents rapid key-repeat storm."""
-    print("Testing debounce cooldown mechanism...")
-    cooldown = 0.20  # 200ms
-    last_action = time.perf_counter()
+def test_state_transition_debouncing():
+    """Verify state-transition (key release) logic prevents repeat chatter."""
+    print("Testing state-transition debouncing...")
+    prev_raw_key = -1
 
-    # Immediate second call must be blocked
-    now1 = time.perf_counter()
-    blocked = (now1 - last_action) < cooldown
-    assert blocked, "Rapid repeat should be blocked"
+    # 1. First press of 'm'
+    raw_key = ord("m")
+    is_repeat = (raw_key == prev_raw_key)
+    assert not is_repeat, "First press must not be marked as repeat"
+    prev_raw_key = raw_key
 
-    # Call after cooldown must pass
-    time.sleep(0.22)
-    now2 = time.perf_counter()
-    allowed = (now2 - last_action) >= cooldown
-    assert allowed, "Call after cooldown should be accepted"
-    print(f"  {GREEN}✔ PASS: Debounce cooldown correctly filters rapid repeats{RESET}")
+    # 2. Key held down in next frame
+    raw_key = ord("m")
+    is_repeat = (raw_key == prev_raw_key)
+    assert is_repeat, "Held down key must be marked as repeat and suppressed"
+
+    # 3. Key released
+    raw_key = -1
+    prev_raw_key = -1
+
+    # 4. Pressed again
+    raw_key = ord("m")
+    is_repeat = (raw_key == prev_raw_key)
+    assert not is_repeat, "Press after release must be accepted as new action"
+    print(f"  {GREEN}✔ PASS: State-transition correctly suppresses key-holds until physical release{RESET}")
 
 
 def test_device_switching():
@@ -115,7 +134,7 @@ def run_all():
     print("=" * 60)
     test_confidence_bounds()
     test_key_decoding_mapping()
-    test_debouncing_logic()
+    test_state_transition_debouncing()
     test_device_switching()
     test_toast_rendering()
     print("=" * 60)

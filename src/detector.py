@@ -235,38 +235,57 @@ class YOLODetector:
                 cv2.LINE_AA,
             )
 
-        # Draw sleek HUD in the top-left corner
-        hud_w, hud_h = 360, 95
+        # Draw sleek, prominent HUD in the top-left corner
+        hud_w, hud_h = 440, 118
         hud_overlay = annotated.copy()
-        cv2.rectangle(hud_overlay, (10, 10), (10 + hud_w, 10 + hud_h), (20, 24, 28), -1)
-        cv2.addWeighted(hud_overlay, 0.75, annotated, 0.25, 0, annotated)
-        cv2.rectangle(annotated, (10, 10), (10 + hud_w, 10 + hud_h), (70, 80, 90), 1)
+        cv2.rectangle(hud_overlay, (10, 10), (10 + hud_w, 10 + hud_h), (16, 20, 24), -1)
+        cv2.addWeighted(hud_overlay, 0.85, annotated, 0.15, 0, annotated)
+        cv2.rectangle(annotated, (10, 10), (10 + hud_w, 10 + hud_h), (0, 190, 240), 2)
 
         font = cv2.FONT_HERSHEY_SIMPLEX
+
+        # Row 1: App Header
         title_text = "VIRTUAL LOGISTICS [PHASE 1]"
-        cv2.putText(annotated, title_text, (20, 32), font, 0.55, (0, 230, 255), 1, cv2.LINE_AA)
+        cv2.putText(annotated, title_text, (20, 34), font, 0.58, (0, 230, 255), 2, cv2.LINE_AA)
+
+        # Row 2: Active Device Indicator (Prominent color-coded badge)
+        dev_label = "DEVICE: "
+        cv2.putText(annotated, dev_label, (20, 60), font, 0.50, (200, 210, 220), 1, cv2.LINE_AA)
+        (dev_lbl_w, _), _ = cv2.getTextSize(dev_label, font, 0.50, 1)
+
+        is_mps = self.device.lower() == "mps"
+        dev_val_str = "[ MPS (Apple Silicon GPU) ]" if is_mps else "[ CPU ]"
+        dev_color = (0, 255, 120) if is_mps else (255, 190, 50)  # Green for MPS, Sky Blue for CPU
+        cv2.putText(annotated, dev_val_str, (20 + dev_lbl_w, 60), font, 0.52, dev_color, 2, cv2.LINE_AA)
 
         fps_str = f"{fps:.1f} FPS" if fps is not None else "-- FPS"
-        lat_str = f"{latency_ms:.1f}ms" if latency_ms is not None else "--ms"
-        perf_text = f"Device: {self.device.upper()} | Infer: {lat_str} | {fps_str}"
-        cv2.putText(annotated, perf_text, (20, 56), font, 0.45, (220, 220, 220), 1, cv2.LINE_AA)
+        cv2.putText(annotated, f"| {fps_str}", (20 + dev_lbl_w + 220, 60), font, 0.45, (180, 190, 200), 1, cv2.LINE_AA)
 
-        conf_str = f"Conf: {conf_threshold:.2f}" if conf_threshold is not None else ""
-        count_str = f"Objects: {len(detections)}"
-        stats_text = f"{count_str} | {conf_str} | Model: {self.model_name}"
-        cv2.putText(annotated, stats_text, (20, 78), font, 0.42, (180, 200, 220), 1, cv2.LINE_AA)
+        # Row 3: Confidence Threshold (Prominent amber badge)
+        conf_label = "CONFIDENCE: "
+        cv2.putText(annotated, conf_label, (20, 86), font, 0.50, (200, 210, 220), 1, cv2.LINE_AA)
+        (conf_lbl_w, _), _ = cv2.getTextSize(conf_label, font, 0.50, 1)
 
-        # Draw toast banner notification if active
+        conf_val = f"[ {conf_threshold:.2f} ]" if conf_threshold is not None else "[ -- ]"
+        cv2.putText(annotated, conf_val, (20 + conf_lbl_w, 86), font, 0.54, (0, 220, 255), 2, cv2.LINE_AA)
+
+        lat_str = f"Infer: {latency_ms:.1f}ms" if latency_ms is not None else "Infer: --ms"
+        cv2.putText(annotated, f"| {lat_str}", (20 + conf_lbl_w + 105, 86), font, 0.45, (180, 190, 200), 1, cv2.LINE_AA)
+
+        # Row 4: Detection Statistics
+        stats_text = f"Objects: {len(detections)} | Model: {self.model_name}"
+        cv2.putText(annotated, stats_text, (20, 110), font, 0.44, (190, 205, 215), 1, cv2.LINE_AA)
+
+        # Draw toast banner notification if active (rendered directly below HUD)
         if status_toast:
-            font_scale_t = 0.50
-            (tw_t, th_t), _ = cv2.getTextSize(status_toast, font, font_scale_t, 1)
-            t_pad_x, t_pad_y = 10, 7
-            tx1, ty1 = 10, 115
+            font_scale_t = 0.55
+            (tw_t, th_t), _ = cv2.getTextSize(status_toast, font, font_scale_t, 2)
+            t_pad_x, t_pad_y = 12, 9
+            tx1, ty1 = 10, 138
             tx2, ty2 = tx1 + tw_t + t_pad_x * 2, ty1 + th_t + t_pad_y * 2
-            # Draw semi-transparent card
             toast_overlay = annotated.copy()
-            cv2.rectangle(toast_overlay, (tx1, ty1), (tx2, ty2), (18, 22, 26), -1)
-            cv2.addWeighted(toast_overlay, 0.85, annotated, 0.15, 0, annotated)
+            cv2.rectangle(toast_overlay, (tx1, ty1), (tx2, ty2), (16, 20, 24), -1)
+            cv2.addWeighted(toast_overlay, 0.90, annotated, 0.10, 0, annotated)
             cv2.rectangle(annotated, (tx1, ty1), (tx2, ty2), toast_color, 2)
             cv2.putText(
                 annotated,
@@ -275,16 +294,16 @@ class YOLODetector:
                 font,
                 font_scale_t,
                 toast_color,
-                1,
+                2,
                 cv2.LINE_AA,
             )
 
         # Draw controls bar at the bottom
-        bar_h = 28
+        bar_h = 30
         bar_overlay = annotated.copy()
-        cv2.rectangle(bar_overlay, (0, h - bar_h), (w, h), (15, 18, 22), -1)
-        cv2.addWeighted(bar_overlay, 0.8, annotated, 0.2, 0, annotated)
-        controls_text = "Controls: [Q] Quit | [M] Toggle CPU/MPS | [+/-] Conf Threshold | [S] Snapshot"
-        cv2.putText(annotated, controls_text, (15, h - 9), font, 0.42, (170, 180, 190), 1, cv2.LINE_AA)
+        cv2.rectangle(bar_overlay, (0, h - bar_h), (w, h), (14, 17, 22), -1)
+        cv2.addWeighted(bar_overlay, 0.85, annotated, 0.15, 0, annotated)
+        controls_text = "Controls: [Q] Quit | [M] Device (CPU/MPS) | [+/-] or [Up/Dn] Conf | [S] Snapshot"
+        cv2.putText(annotated, controls_text, (15, h - 9), font, 0.46, (230, 235, 240), 1, cv2.LINE_AA)
 
         return annotated
