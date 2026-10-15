@@ -24,42 +24,54 @@ class CameraManager:
         self.target_height = target_height
         self.cap: Optional[cv2.VideoCapture] = None
 
-    def start(self, warmup_frames: int = 5) -> cv2.VideoCapture:
-        """Initialize and open the video capture stream."""
+    def start(self, warmup_timeout_sec: float = 3.0) -> cv2.VideoCapture:
+        """Initialize and open the video capture stream with macOS AVFoundation support."""
         logger.info(f"Opening camera at index {self.camera_index}...")
 
-        # On macOS, try default backend first, fallback to AVFOUNDATION explicitly
-        self.cap = cv2.VideoCapture(self.camera_index)
-
-        if not self.cap.isOpened():
-            logger.warning(
-                f"Default backend failed for camera index {self.camera_index}. "
-                "Attempting cv2.CAP_AVFOUNDATION backend..."
-            )
+        # On macOS, prioritize AVFOUNDATION backend explicitly for fast, clean bindings
+        if sys.platform == "darwin":
             self.cap = cv2.VideoCapture(self.camera_index, cv2.CAP_AVFOUNDATION)
+            if not self.cap.isOpened():
+                logger.warning(
+                    f"AVFOUNDATION backend failed for camera index {self.camera_index}. "
+                    "Falling back to default backend..."
+                )
+                self.cap = cv2.VideoCapture(self.camera_index)
+        else:
+            self.cap = cv2.VideoCapture(self.camera_index)
 
-        if not self.cap.isOpened():
+        if not self.cap or not self.cap.isOpened():
             self._raise_camera_failure(
                 f"Unable to open camera index {self.camera_index}. "
-                "Camera stream could not be established."
+                "Hardware device could not be acquired."
             )
 
         # Request target resolution
         self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.target_width)
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.target_height)
 
-        # Warm up sensor and auto-exposure (crucial on MacBook FaceTime cameras)
-        time.sleep(0.1)
+        # Warm up sensor and auto-exposure (crucial on MacBook FaceTime and Continuity cameras)
+        # Instead of failing after a fixed small count, poll until first valid frame or timeout
+        start_time = time.perf_counter()
         valid_frame = False
-        for i in range(max(1, warmup_frames)):
+        attempt = 0
+
+        while (time.perf_counter() - start_time) < warmup_timeout_sec:
             ret, frame = self.cap.read()
             if ret and frame is not None and frame.size > 0:
                 valid_frame = True
-            time.sleep(0.05)
+                elapsed = time.perf_counter() - start_time
+                logger.info(
+                    f"Camera index {self.camera_index} ready in {elapsed:.2f}s (attempt {attempt})."
+                )
+                break
+            attempt += 1
+            time.sleep(0.06)
 
         if not valid_frame:
+            self.release()
             self._raise_camera_failure(
-                f"Camera index {self.camera_index} opened, but failed to return valid video frames."
+                f"Camera index {self.camera_index} opened, but failed to return valid video frames within {warmup_timeout_sec}s."
             )
 
         actual_w = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
@@ -73,19 +85,25 @@ class CameraManager:
         """Read a single frame from the active stream."""
         if self.cap is None or not self.cap.isOpened():
             return False, None
-        ret, frame = self.cap.read()
-        return ret, frame
+        try:
+            ret, frame = self.cap.read()
+            return ret, frame
+        except Exception as e:
+            logger.warning(f"Error reading frame from camera index {self.camera_index}: {e}")
+            return False, None
 
     def release(self):
-        """Safely release the camera and close display windows."""
+        """Safely release the camera and allow OS media sessions to cleanly decouple."""
         if self.cap is not None:
-            logger.info("Releasing camera capture...")
+            logger.info(f"Releasing camera capture (index {self.camera_index})...")
             try:
                 self.cap.release()
             except Exception as e:
                 logger.warning(f"Error releasing camera: {e}")
             finally:
                 self.cap = None
+                # Allow OS AVFoundation daemon a moment to tear down capture buffers
+                time.sleep(0.20)
         cv2.destroyAllWindows()
 
     def _raise_camera_failure(self, details: str):
@@ -105,7 +123,7 @@ class CameraManager:
             f"      Chrome, etc.) is currently using the camera.\n"
             f" 3. Alternative Devices:\n"
             f"    - If you are using an external webcam or Continuity Camera (iPhone),\n"
-            f"      try running with `--camera 1` or `--camera 2`.\n"
+            f"      try running with '--camera 1' or '--camera 2'.\n"
             f"====================================================================\n"
         )
         logger.error(msg)
@@ -116,7 +134,10 @@ class CameraManager:
         """Probe connected camera indices without crashing."""
         available = []
         for idx in range(max_tested):
-            test_cap = cv2.VideoCapture(idx)
+            if sys.platform == "darwin":
+                test_cap = cv2.VideoCapture(idx, cv2.CAP_AVFOUNDATION)
+            else:
+                test_cap = cv2.VideoCapture(idx)
             if test_cap.isOpened():
                 ret, _ = test_cap.read()
                 if ret:

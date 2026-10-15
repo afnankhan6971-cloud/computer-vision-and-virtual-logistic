@@ -38,7 +38,7 @@ def generate_marker(
     marker_id: int = 23,
     dict_name: str = "DICT_6X6_250",
     size_px: int = 500,
-    margin_px: int = 60,
+    margin_px: int = 80,
     add_label: bool = True,
 ) -> np.ndarray:
     """
@@ -49,7 +49,7 @@ def generate_marker(
         marker_id: ArUco identifier integer.
         dict_name: Name of predefined ArUco dictionary.
         size_px: Width and height of the black/white marker core.
-        margin_px: Width of the white boundary margin.
+        margin_px: Width of the white boundary margin (quiet zone).
         add_label: If True, renders verification metadata banner at the bottom.
 
     Returns:
@@ -153,21 +153,84 @@ class ArUcoDetectorWrapper:
         self.dictionary = get_aruco_dict(dict_name)
         self.parameters = cv2.aruco.DetectorParameters()
 
-        # Corner refinement for sub-pixel accuracy
+        # 1. Adaptive thresholding tuned for real-world webcam conditions (lighting gradients, screen backlight)
+        self.parameters.adaptiveThreshWinSizeMin = 3
+        self.parameters.adaptiveThreshWinSizeMax = 53
+        self.parameters.adaptiveThreshWinSizeStep = 8
+        self.parameters.adaptiveThreshConstant = 7.0
+
+        # 2. Relaxed perimeter constraints for distant or small markers in high-res feeds
+        self.parameters.minMarkerPerimeterRate = 0.02
+        self.parameters.maxMarkerPerimeterRate = 4.0
+        self.parameters.polygonalApproxAccuracyRate = 0.03
+        self.parameters.minCornerDistanceRate = 0.05
+        self.parameters.minDistanceToBorder = 3
+
+        # 3. Sub-pixel corner refinement
         self.parameters.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+        self.parameters.cornerRefinementWinSize = 5
+        self.parameters.cornerRefinementMaxIterations = 30
+        self.parameters.cornerRefinementMinAccuracy = 0.05
+
+        # 4. Error correction & bit extraction parameters
+        self.parameters.errorCorrectionRate = 0.6
+        self.parameters.maxErroneousBitsInBorderRate = 0.35
+        self.parameters.perspectiveRemovePixelPerCell = 8
+        self.parameters.detectInvertedMarker = False
 
         # Initialize detector
         self.detector = cv2.aruco.ArucoDetector(self.dictionary, self.parameters)
+
+        # Diagnostics state
+        self.last_rejected_count: int = 0
+        self.last_detection_count: int = 0
+        self.last_detection_error: Optional[str] = None
+        self.last_frame_shape: Optional[Tuple[int, ...]] = None
 
     def detect(self, frame: np.ndarray) -> List[ArUcoDetection]:
         """
         Detect ArUco markers in an input frame and compute pixel metrics.
         """
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if len(frame.shape) == 3 else frame
-        corners_list, ids, _ = self.detector.detectMarkers(gray)
+        if frame is None or frame.size == 0:
+            self.last_detection_error = "Empty or invalid frame"
+            self.last_detection_count = 0
+            self.last_rejected_count = 0
+            return []
+
+        self.last_frame_shape = frame.shape
+        self.last_detection_error = None
+
+        try:
+            # Robust grayscale conversion supporting 4-channel BGRA, 3-channel BGR, and 1-channel Grayscale
+            if len(frame.shape) == 3:
+                channels = frame.shape[2]
+                if channels == 4:
+                    gray = cv2.cvtColor(frame, cv2.COLOR_BGRA2GRAY)
+                elif channels == 3:
+                    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                else:
+                    gray = frame
+            else:
+                gray = frame
+
+            corners_list, ids, rejected = self.detector.detectMarkers(gray)
+            self.last_rejected_count = len(rejected) if rejected is not None else 0
+        except cv2.error as ce:
+            self.last_detection_error = f"OpenCV error during detectMarkers: {ce}"
+            logger.error(self.last_detection_error)
+            self.last_detection_count = 0
+            self.last_rejected_count = 0
+            return []
+        except Exception as e:
+            self.last_detection_error = f"Unexpected error during detectMarkers: {e}"
+            logger.error(self.last_detection_error)
+            self.last_detection_count = 0
+            self.last_rejected_count = 0
+            return []
 
         detections: List[ArUcoDetection] = []
         if ids is None or len(ids) == 0:
+            self.last_detection_count = 0
             return detections
 
         ids_flat = ids.flatten()
@@ -203,7 +266,20 @@ class ArUcoDetectorWrapper:
                 )
             )
 
+        self.last_detection_count = len(detections)
         return detections
+
+    def get_diagnostics(self) -> Dict[str, object]:
+        """Return diagnostic metrics from the most recent detection run."""
+        h, w = (self.last_frame_shape[:2]) if self.last_frame_shape else (0, 0)
+        return {
+            "frame_width": w,
+            "frame_height": h,
+            "dictionary": self.dict_name,
+            "detected_count": self.last_detection_count,
+            "rejected_count": self.last_rejected_count,
+            "error": self.last_detection_error,
+        }
 
     def annotate(
         self,
@@ -257,7 +333,7 @@ class ArUcoDetectorWrapper:
             cv2.putText(annotated, label, (lx1 + 2, ly1 - 2), font, 0.50, (0, 255, 230), 1, cv2.LINE_AA)
 
         # ------------------ TOP-LEFT DIAGNOSTIC HUD ------------------
-        hud_w, hud_h = 480, 126
+        hud_w, hud_h = 510, 130
         hud_overlay = annotated.copy()
         cv2.rectangle(hud_overlay, (10, 10), (10 + hud_w, 10 + hud_h), (14, 18, 22), -1)
         cv2.addWeighted(hud_overlay, 0.85, annotated, 0.15, 0, annotated)
@@ -273,32 +349,44 @@ class ArUcoDetectorWrapper:
         # Row 2: Status Badge
         if has_match:
             first = detections[0]
-            status_text = f"STATUS: [ MARKER #{first.marker_id} DETECTED ]"
+            status_text = f"STATUS: [ MARKER #{first.marker_id} DETECTED ] ({len(detections)} found)"
             cv2.putText(annotated, status_text, (20, 56), font, 0.50, (0, 255, 120), 2, cv2.LINE_AA)
             fps_val = f"| {fps:.1f} FPS" if fps is not None else "| -- FPS"
-            cv2.putText(annotated, fps_val, (350, 56), font, 0.44, (190, 200, 210), 1, cv2.LINE_AA)
+            cv2.putText(annotated, fps_val, (380, 56), font, 0.44, (190, 200, 210), 1, cv2.LINE_AA)
 
             # Row 3: Pixel Measurements
             dim_str = f"PIXEL SIZE: {first.width_px:.1f} px (W) x {first.height_px:.1f} px (H)  avg: {first.avg_side_px:.1f} px"
             cv2.putText(annotated, dim_str, (20, 80), font, 0.44, (0, 220, 255), 1, cv2.LINE_AA)
         else:
-            srch_text = f"STATUS: [ SEARCHING FOR ARUCO MARKER ({self.dict_name}) ]"
+            srch_text = f"STATUS: [ SEARCHING ({self.dict_name}) | 0 DETECTED ]"
             cv2.putText(annotated, srch_text, (20, 56), font, 0.46, (0, 190, 255), 2, cv2.LINE_AA)
 
-            guide_text = "Place printable ArUco marker or phone screen in camera view"
-            cv2.putText(annotated, guide_text, (20, 80), font, 0.42, (190, 200, 210), 1, cv2.LINE_AA)
+            if self.last_rejected_count > 0:
+                guide_text = f"Candidates: {self.last_rejected_count} rejected (check quiet margin, glare, distance)"
+                cv2.putText(annotated, guide_text, (20, 80), font, 0.40, (0, 165, 255), 1, cv2.LINE_AA)
+            elif self.last_detection_error:
+                err_text = f"ERROR: {self.last_detection_error[:50]}"
+                cv2.putText(annotated, err_text, (20, 80), font, 0.40, (0, 0, 255), 1, cv2.LINE_AA)
+            else:
+                guide_text = "Show printable marker or phone screen (need white border around marker)"
+                cv2.putText(annotated, guide_text, (20, 80), font, 0.40, (190, 200, 210), 1, cv2.LINE_AA)
 
         # Row 4: Mode & Physical Scale Disclaimer
         disc_text = "Mode: Uncalibrated (Pixel Space) | Metric Scale: Pending physical reference"
         cv2.putText(annotated, disc_text, (20, 104), font, 0.38, (140, 160, 175), 1, cv2.LINE_AA)
 
-        cv2.putText(annotated, f"Res: {w}x{h} | Dict: {self.dict_name}", (20, 124), font, 0.36, (120, 135, 150), 1, cv2.LINE_AA)
+        # Row 5: Diagnostic metrics
+        diag_text = (
+            f"Frame: {w}x{h} | Dict: {self.dict_name} | "
+            f"Detected: {len(detections)} | Candidates Rejected: {self.last_rejected_count}"
+        )
+        cv2.putText(annotated, diag_text, (20, 126), font, 0.36, (120, 135, 150), 1, cv2.LINE_AA)
 
         # Toast notification banner
         if status_toast:
             font_scale_t = 0.52
             (tw_t, th_t), _ = cv2.getTextSize(status_toast, font, font_scale_t, 2)
-            tx1, ty1 = 10, 146
+            tx1, ty1 = 10, 150
             tx2, ty2 = tx1 + tw_t + 24, ty1 + th_t + 16
             t_overlay = annotated.copy()
             cv2.rectangle(t_overlay, (tx1, ty1), (tx2, ty2), (16, 20, 24), -1)

@@ -146,12 +146,76 @@ def test_annotation_rendering():
     print(f"  {GREEN}✔ PASS: Annotation HUD renders cleanly in both searching and detected modes{RESET}")
 
 
+
+def test_in_memory_marker_generation_and_detection():
+    """Verify in-memory marker generation and immediate detection without disk I/O."""
+    print("Testing pure in-memory marker generation and detection...")
+    marker_id = 23
+    dict_name = "DICT_6X6_250"
+    core_size = 400
+    margin = 70
+
+    # 1. Generate directly in memory
+    dict_obj = get_aruco_dict(dict_name)
+    core = cv2.aruco.generateImageMarker(dict_obj, marker_id, core_size)
+    in_memory_img = cv2.copyMakeBorder(
+        core, margin, margin, margin, margin, cv2.BORDER_CONSTANT, value=255
+    )
+    h, w = in_memory_img.shape[:2]
+
+    # 2. Detect with ArUcoDetectorWrapper
+    detector = ArUcoDetectorWrapper(dict_name=dict_name)
+    detections = detector.detect(in_memory_img)
+    diag = detector.get_diagnostics()
+
+    assert len(detections) == 1, f"Expected 1 detection, got {len(detections)}"
+    det = detections[0]
+    assert det.marker_id == marker_id, f"Expected ID {marker_id}, got {det.marker_id}"
+    assert len(det.corners) == 4, f"Expected 4 corners, got {len(det.corners)}"
+    assert abs(det.avg_side_px - core_size) < 5.0, f"Expected ~{core_size}px, got {det.avg_side_px}px"
+    assert diag["detected_count"] == 1
+    assert diag["error"] is None
+
+    print(f"  • In-Memory Image Shape:   {w}x{h} px (Core: {core_size}x{core_size} px)")
+    print(f"  • Dictionary:              {dict_name}")
+    print(f"  • Detected Marker ID:      {det.marker_id}")
+    print(f"  • Measured Side Length:    {det.avg_side_px:.2f} px")
+    print(f"  • Rejected Candidates:     {diag['rejected_count']}")
+    print(f"  {GREEN}✔ PASS: In-memory marker generated and detected successfully{RESET}")
+
+
+def test_generated_disk_markers():
+    """Verify detection on the actual marker files saved on disk in markers/."""
+    print("Testing detection on saved disk marker images...")
+    marker_files = [
+        "markers/aruco_marker_id23_DICT_6X6_250.png",
+        "markers/aruco_marker_id23_DICT_6X6_250_screen.png",
+    ]
+    detector = ArUcoDetectorWrapper(dict_name="DICT_6X6_250")
+
+    for fpath in marker_files:
+        p = Path(fpath)
+        assert p.exists(), f"Marker file not found: {p}"
+        img = cv2.imread(str(p))
+        assert img is not None, f"Failed to load image: {p}"
+
+        dets = detector.detect(img)
+        assert len(dets) == 1, f"Failed to detect marker in {p.name}: got {len(dets)} detections"
+        det = dets[0]
+        assert det.marker_id == 23, f"Expected marker ID 23, got {det.marker_id}"
+        print(f"  • {p.name}: Detected ID {det.marker_id} ({det.avg_side_px:.1f}px) in {img.shape[1]}x{img.shape[0]} px image")
+
+    print(f"  {GREEN}✔ PASS: All saved marker files verified for optical detection{RESET}")
+
+
 def run_all():
     print("\n" + "=" * 65)
     print("  PHASE 2.1 AUTOMATED ARUCO & CALIBRATION LOGIC TESTS")
     print("=" * 65)
     test_dictionary_lookups()
+    test_in_memory_marker_generation_and_detection()
     test_marker_generation_and_detection()
+    test_generated_disk_markers()
     test_checkerboard_pattern()
 
     # Test calibration safety

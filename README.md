@@ -171,36 +171,40 @@ macOS enforces strict sandboxing for camera access:
 
 ---
 
-## 📐 Phase 2.1: Reference Marker & Camera Calibration
+## 📐 Phase 2.1: Reference Marker & Camera Calibration [VERIFIED PASS]
 
-Phase 2.1 prepares the visual scaling foundation for future dimension estimation:
-- **ArUco Marker Generation:** Generates reference markers (default: `DICT_6X6_250`, ID `23`) with white quiet-zone margins and verification metadata.
+Phase 2.1 establishes the optical reference and visual scaling foundation:
+- **Status:** **LIVE DETECTION VERIFIED (PASS)**. Marker `#23` (`DICT_6X6_250`) is actively detected in real time by the MacBook Air FaceTime HD camera with sub-pixel corner refinement.
+- **Physical Calibration Note:** Full camera intrinsic calibration and metric centimeter accuracy remain **PENDING PHYSICAL REFERENCE VERIFICATION**. All live measurements are reported strictly in **pixels (`px`)** until verified against a physical measurement tool.
+- **ArUco Marker Generation:** Generates reference markers with white quiet-zone margins (printable sheet `660x730 px` and phone screen-optimized `820x820 px`, plus `view_marker.html`).
 - **Sub-Pixel Marker Detection:** Extracts corners with sub-pixel refinement (`cv2.cornerSubPix`) and computes real-time side lengths, width, and height in **pixels (`px`)**.
 - **Calibration Checkerboard Preparation:** Generates a 9x6 checkerboard pattern (8x5 interior corners) and provides a non-fabricating calibration workflow requiring at least 10 valid captures before computing intrinsic matrices.
 - **Strict Measurement Policy:** **All reported dimensions remain in pixels** until physical scale is measured with a verified tool.
 
 ### Phase 2.1 Usage:
 
-#### 1. Generate Printable Marker & Checkerboard:
+#### 1. Generate Printable & Screen Markers:
 ```bash
 python generate_marker.py --checkerboard
 ```
 Outputs:
-- `markers/aruco_marker_id23_DICT_6X6_250.png`: Display full-screen on your phone or print on standard paper.
+- `markers/aruco_marker_id23_DICT_6X6_250.png`: Printable sheet with documentation label.
+- `markers/aruco_marker_id23_DICT_6X6_250_screen.png`: Screen/phone display optimized (160px full white quiet zone).
+- `markers/view_marker.html`: Interactive browser viewer (`open markers/view_marker.html`).
 - `markers/checkerboard_calibration_pattern.png`: Printable calibration sheet for camera distortion correction.
 
 #### 2. Run Automated Marker & Calibration Tests:
 ```bash
 python test_aruco.py
 ```
-Verifies all 10 OpenCV ArUco dictionaries, synthetic marker detection, checkerboard corner extraction, and refusal to fabricate calibration without sufficient real frames.
+Verifies all 10 OpenCV ArUco dictionaries, pure in-memory marker generation/detection, synthetic canvas detection, saved disk file detection, checkerboard corner extraction, and refusal to fabricate calibration without sufficient real frames.
 
 #### 3. Run Live Webcam Marker Detection:
 ```bash
 python calibration_test.py
 ```
 - Hold the generated marker (on your phone screen or paper) in front of your built-in FaceTime HD camera.
-- The HUD will shift from amber **`[ SEARCHING FOR ARUCO MARKER ]`** to bright neon green **`[ MARKER #23 DETECTED ]`** with live pixel dimensions.
+- The HUD shifts to bright neon green **`[ MARKER #23 DETECTED ]`** with live pixel dimensions and diagnostics.
 - **Keyboard Controls in `calibration_test.py`:**
   - **`Q`** / **`ESC`**: Quit and safely release the camera.
   - **`S`**: Save an annotated snapshot to `snapshots/`.
@@ -210,3 +214,73 @@ python calibration_test.py
 #### 4. Hardware Reference Metadata Note:
 Apple's published dimensions for the 13-inch MacBook Air M2 (`30.41 cm` W x `21.50 cm` D x `1.13 cm` H) are documented in [`src/config.py`](file:///Users/afnankhan/Downloads/virtual-logistics/src/config.py) for provisional comparison only and are **never** used as ground truth or used to force camera results.
 
+---
+
+## 📏 Phase 2.2: Laptop Dimension Estimation & Robust Boundary Extraction
+
+Phase 2.2 implements planar homography and oriented bounding box estimation to measure laptop footprint dimensions:
+- **Strict Separation of Observations:** Raw pixel metrics (`length_px`, `width_px`, `aspect_ratio`) are tracked independently from conditional metric dimensions (`estimated_length_cm`, `estimated_width_cm`).
+- **Padded YOLO ROI Search:** Constrains edge and silhouette segmentation strictly to the selected laptop bounding box padded by 8%, preventing background clutter and table objects from interfering.
+- **Canonical Corner Ordering:** Deterministically orders quadrilateral vertices into canonical clockwise order (`[0: Top-Left, 1: Top-Right, 2: Bottom-Right, 3: Bottom-Left]`). Prevents exponential moving average (EMA) smoothing from averaging mismatched corners.
+- **Geometric Plausibility Filtering:** Evaluates candidate quadrilaterals for boundary containment, convexity, area coverage (45%–120%), aspect ratio (1.10–2.60), side symmetry (≤1.35), and orthogonality (60°–120°). Degenerate contours are rejected with status `BOUNDARY_UNSTABLE` and safely fall back to the axis-aligned bounding box.
+- **Temporal Smoothing Isolation:** Exponential Moving Average smoothing is applied **only** after a valid quadrilateral is found. Corrupt or ambiguous frames never contaminate the smoothing filter.
+- **Temporary Detection Loss Holding Contract:** If detection drops for 1–4 frames (~130ms), the last valid outline is held and labeled explicitly as `STATUS: [ HOLDING_STALE_ESTIMATE ]`. Never presented as a fresh measurement.
+- **Coplanarity Safety:** If the reference marker is displayed on a phone, elevated, or tilted, metric dimensions are suppressed with an explicit `NON_COPLANAR_WARNING` to prevent magnification errors.
+- **Zero-Fudge Policy:** Manufacturer dimensions are never used as multipliers or fudge factors.
+
+### Phase 2.2 Usage:
+
+#### 1. Run Automated Measurement Tests:
+```bash
+python test_measurement.py
+```
+Validates corner ordering invariance (all 24 permutations and rotations), degenerate contour rejection, boundary containment, stale holding contract, smoothing isolation, zero-fudge policy, and homography recovery.
+
+#### 2. Launch Live Laptop Dimension Estimator:
+```bash
+# Standard uncalibrated (pixel-only mode):
+python laptop_measure_test.py
+
+# With verified physical marker size (e.g. 5.0 cm printed marker) on confirmed table plane:
+python laptop_measure_test.py --marker-size-cm 5.0 --coplanar
+```
+
+#### 3. Keyboard Controls in `laptop_measure_test.py`:
+| Key | Action |
+|---|---|
+| **`Q`** / **`ESC`** | Quit application and safely release camera |
+| **`S`** | Capture timestamped annotated snapshot to `snapshots/` |
+| **`Space`** | Toggle user coplanarity confirmation (table placement) |
+| **`M`** | Toggle YOLO device between CPU and Apple Silicon MPS |
+| **`+`** / **`=`** | Increase YOLO detection confidence threshold (+0.05) |
+| **`-`** / **`_`** | Decrease YOLO detection confidence threshold (-0.05) |
+| **`Y`** | Toggle raw YOLO bounding box and detection overlay |
+
+---
+
+## 🌐 VisionLogix — Web Application & Virtual Warehouse Dashboard
+
+VisionLogix transforms the computer vision pipeline into a real-time logistics operations dashboard:
+- **FastAPI Backend:** High-performance REST API, asynchronous telemetry, and multipart MJPEG live camera stream.
+- **Real-Time WebSocket Feed:** Zero-latency streaming of object detection telemetry, bounding boxes, and system metrics.
+- **Three.js Interactive 3D Warehouse:** Interactive 3D logistics hub visualizing automated shelf allocations, item dimensions, and warehouse capacity.
+- **Live Stream Controls:** Start, Stop, and Restart camera hardware on-the-fly, with support for built-in FaceTime HD camera and Continuity Camera.
+- **Snapshots Gallery:** Capture annotated snapshots with one click, saved with metadata and retrievable directly from the dashboard.
+
+### Quick Start:
+
+```bash
+# Start the VisionLogix dashboard server
+python3 run_web.py --port 8000
+```
+Open your browser at: **`http://localhost:8000`**
+
+### Running All Automated Tests:
+```bash
+python3 -m pytest -v
+```
+Includes 31 tests covering:
+- ArUco marker dictionary lookups & generation (`test_aruco.py`)
+- Keyboard controls & debouncing (`test_keyboard.py`)
+- Homography, boundary containment & metric scaling (`test_measurement.py`)
+- FastAPI endpoints, MJPEG streaming & snapshots (`test_web_api.py`)

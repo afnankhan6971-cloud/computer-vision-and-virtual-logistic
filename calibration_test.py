@@ -192,6 +192,7 @@ def run_calibration_test(
     logger.info("ArUco calibration loop running. Focus OpenCV window and press 'q' to quit.")
 
     last_logged_found_state = None
+    last_diag_log_time = 0.0
 
     try:
         while True:
@@ -212,18 +213,28 @@ def run_calibration_test(
 
             # Detect markers
             detections = detector.detect(frame)
+            diag = detector.get_diagnostics()
 
-            # Log status change to terminal cleanly
+            # Log status change or periodic diagnostics to terminal
             is_found = len(detections) > 0
-            if is_found != last_logged_found_state:
+            now = time.perf_counter()
+            if is_found != last_logged_found_state or (not is_found and now - last_diag_log_time >= 3.0):
+                last_diag_log_time = now
                 if is_found:
                     first = detections[0]
                     logger.info(
                         f"[ARUCO FOUND] Marker #{first.marker_id} detected: "
-                        f"{first.width_px:.1f}px x {first.height_px:.1f}px (avg: {first.avg_side_px:.1f}px)"
+                        f"{first.width_px:.1f}px x {first.height_px:.1f}px (avg: {first.avg_side_px:.1f}px) | "
+                        f"Frame: {diag['frame_width']}x{diag['frame_height']} | Dict: {diag['dictionary']} | "
+                        f"Total detected: {len(detections)}"
                     )
                 else:
-                    logger.info(f"[ARUCO SEARCHING] No marker detected in frame ({detector.dict_name}).")
+                    rej_info = f" | {diag['rejected_count']} candidate quad(s) rejected (check margin/glare/distance)" if diag['rejected_count'] > 0 else " | 0 candidate quads seen"
+                    err_info = f" | Error: {diag['error']}" if diag['error'] else ""
+                    logger.info(
+                        f"[ARUCO SEARCHING] Frame: {diag['frame_width']}x{diag['frame_height']} | "
+                        f"Dict: {diag['dictionary']} | Detected: 0{rej_info}{err_info}"
+                    )
                 last_logged_found_state = is_found
 
             # Compute smoothed FPS

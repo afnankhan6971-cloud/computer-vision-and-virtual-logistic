@@ -20,6 +20,7 @@ datasets/
 snapshots/
 *.jpg
 *.png
+!markers/*.png
 
 # macOS system files
 .DS_Store
