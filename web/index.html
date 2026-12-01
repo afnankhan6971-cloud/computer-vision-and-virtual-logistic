@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VisionLogix — Virtual Logistics Dashboard</title>
+    <meta name="description" content="Professional computer vision dashboard for real-time parcel measurement, YOLOv8 object detection, ArUco planar calibration, and interactive 3D warehouse management.">
+    <!-- Google Fonts: Outfit (UI) & JetBrains Mono (Telemetry) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/css/style.css">
+    <!-- Three.js & OrbitControls for 3D Warehouse -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body class="dark-theme">
+    <div class="app-layout">
+        <!-- ==================== SIDEBAR NAVIGATION ==================== -->
+        <aside class="sidebar" id="sidebar">
+            <div class="brand-container">
+                <div class="brand-logo">
+                    <div class="brand-icon">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+                            <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+                            <line x1="12" y1="22.08" x2="12" y2="12"/>
+                        </svg>
+                    </div>
+                    <div class="brand-text">
+                        <span class="brand-name">Vision<span class="accent">Logix</span></span>
+                        <span class="brand-sub">AI Logistics Core</span>
+                    </div>
+                </div>
+            </div>
+
+            <nav class="nav-menu" id="navMenu">
+                <button class="nav-item active" data-tab="dashboard" id="navDashboard">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="3" y="3" width="7" height="9"/>
+                        <rect x="14" y="3" width="7" height="5"/>
+                        <rect x="14" y="12" width="7" height="9"/>
+                        <rect x="3" y="16" width="7" height="5"/>
+                    </svg>
+                    <span>Dashboard</span>
+                </button>
+                <button class="nav-item" data-tab="livefeed" id="navLiveFeed">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polygon points="23 7 16 12 23 17 23 7"/>
+                        <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+                    </svg>
+                    <span>Live Feed</span>
+                    <span class="live-dot" id="sidebarLiveDot"></span>
+                </button>
+                <button class="nav-item" data-tab="detections" id="navDetections">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+                    </svg>
+                    <span>Detections</span>
+                    <span class="badge-count" id="navDetCount">0</span>
+                </button>
+                <button class="nav-item" data-tab="warehouse" id="navWarehouse">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+                        <polyline points="9 22 9 12 15 12 15 22"/>
+                    </svg>
+                    <span>Virtual Warehouse</span>
+                    <span class="badge-tag">3D</span>
+                </button>
+                <button class="nav-item" data-tab="reports" id="navReports">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                        <polyline points="14 2 14 8 20 8"/>
+                        <line x1="16" y1="13" x2="8" y2="13"/>
+                        <line x1="16" y1="17" x2="8" y2="17"/>
+                        <polyline points="10 9 9 9 8 9"/>
+                    </svg>
+                    <span>Reports</span>
+                </button>
+                <button class="nav-item" data-tab="settings" id="navSettings">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="3"/>
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                    </svg>
+                    <span>Settings</span>
+                </button>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="system-chip">
+                    <span class="chip-dot" id="systemChipDot"></span>
+                    <span class="chip-text" id="systemChipText">Backend: Connecting...</span>
+                </div>
+            </div>
+        </aside>
+
+        <!-- ==================== MAIN CONTENT WRAPPER ==================== -->
+        <main class="main-wrapper">
+            <!-- TOP NAVIGATION / HEADER STATUS BAR -->
+            <header class="topbar">
+                <div class="topbar-left">
+                    <h1 class="page-title" id="pageTitle">Operations Dashboard</h1>
+                    <span class="hub-id">Facility: <strong>VL-DISTRIBUTION-HUB-01</strong></span>
+                </div>
+                <div class="topbar-right">
+                    <!-- Status Badges -->
+                    <div class="status-pill" id="backendStatusPill" title="FastAPI Local Server Connection">
+                        <span class="status-indicator" id="backendDot"></span>
+                        <span class="status-label">BACKEND: <strong id="backendStatusText">OFFLINE</strong></span>
+                    </div>
+
+                    <div class="status-pill" id="cameraStatusPill" title="OpenCV Video Source">
+                        <span class="status-indicator" id="cameraDot"></span>
+                        <span class="status-label">CAMERA: <strong id="cameraSourceText">MACBOOK</strong> (<span id="cameraStateText">STANDBY</span>)</span>
+                    </div>
+
+                    <div class="status-pill" id="pipelineStatusPill" title="Inference Pipeline">
+                        <span class="status-indicator active" id="pipelineDot"></span>
+                        <span class="status-label">AI: <strong id="yoloDeviceBadge">CPU</strong> (<span id="confBadge">0.25</span>)</span>
+                    </div>
+                </div>
+            </header>
+
+            <!-- ==================== VIEW 1: DASHBOARD (MAIN) ==================== -->
+            <section class="content-view active" id="view-dashboard">
+                <!-- TOP METRIC CARDS ROW -->
+                <div class="metrics-grid">
+                    <div class="metric-card">
+                        <div class="metric-header">
+                            <span class="metric-title">STREAM FPS</span>
+                            <span class="metric-icon cyan">⚡</span>
+                        </div>
+                        <div class="metric-value" id="cardFps">0.0</div>
+                        <div class="metric-meta" id="cardResolution">1280 x 720 px</div>
+                    </div>
+
+                    <div class="metric-card">
+                        <div class="metric-header">
+                            <span class="metric-title">ACTIVE DETECTIONS</span>
+                            <span class="metric-icon green">📦</span>
+                        </div>
+                        <div class="metric-value" id="cardDetCount">0</div>
+                        <div class="metric-meta" id="cardDetMeta">YOLOv8 Nano inference</div>
+                    </div>
+
+                    <div class="metric-card">
+                        <div class="metric-header">
+                            <span class="metric-title">BOUNDING VALIDITY</span>
+                            <span class="metric-icon amber" id="cardValidityIcon">🛡️</span>
+                        </div>
+                        <div class="metric-value sm" id="cardBoundaryStatus">STANDBY</div>
+                        <div class="metric-meta" id="cardBoundaryMeta">Plausibility validation</div>
+                    </div>
+
+                    <div class="metric-card">
+                        <div class="metric-header">
+                            <span class="metric-title">ARUCO PLANAR SCALE</span>
+                            <span class="metric-icon purple">📐</span>
+                        </div>
+                        <div class="metric-value sm" id="cardScaleStatus">UNCALIBRATED</div>
+                        <div class="metric-meta" id="cardScaleMeta">Marker ID #23 pending</div>
+                    </div>
+                </div>
+
+                <!-- MAIN WORKSPACE: CAMERA PANEL + SIDEBAR DETECTIONS -->
+                <div class="workspace-grid">
+                    <!-- CAMERA STREAM & CONTROL PANEL -->
+                    <div class="panel camera-panel">
+                        <div class="panel-header">
+                            <div class="panel-title-group">
+                                <h2>Live Camera Stream</h2>
+                                <span class="badge-live" id="streamBadge">STANDBY</span>
+                            </div>
+                            <!-- CAMERA CONTROLS TOOLBAR -->
+                            <div class="camera-toolbar">
+                                <div class="select-wrapper">
+                                    <label for="cameraSourceSelect" class="sr-only">Camera Source</label>
+                                    <select id="cameraSourceSelect" class="select-input">
+                                        <option value="macbook">MacBook Webcam (Index 0)</option>
+                                        <option value="iphone">iPhone Camera (Continuity)</option>
+                                    </select>
+                                </div>
+                                <button class="btn btn-emerald" id="btnStartCamera" title="Start video stream">
+                                    <span class="btn-icon">▶</span> Start
+                                </button>
+                                <button class="btn btn-rose" id="btnStopCamera" title="Release camera hardware">
+                                    <span class="btn-icon">⏹</span> Stop
+                                </button>
+                                <button class="btn btn-ghost" id="btnRestartCamera" title="Restart camera">
+                                    <span class="btn-icon">🔄</span> Restart
+                                </button>
+                                <button class="btn btn-cyan" id="btnCaptureSnapshot" title="Save annotated snapshot">
+                                    <span class="btn-icon">📸</span> Snapshot
+                                </button>
+                            </div>
+                        </div>
+                        
+                        <!-- CAMERA ERROR / DIAGNOSTIC BANNER -->
+                        <div class="camera-error-banner" id="cameraErrorBanner" style="display: none;">
+                            <div class="error-banner-content">
+                                <span class="error-icon">⚠️</span>
+                                <div class="error-text-group">
+                                    <strong id="cameraErrorTitle">Camera Connection Error</strong>
+                                    <p id="cameraErrorMessage">Unable to acquire camera device.</p>
+                                </div>
+                            </div>
+                            <button class="btn btn-ghost-sm" id="btnDismissCameraError" title="Dismiss message">✕</button>
+                        </div>
+
+                        <!-- STREAM DISPLAY CONTAINER -->
+                        <div class="video-container" id="videoContainer">
+                            <img id="cameraStreamImg" src="/api/camera/stream" alt="Live Camera Video Stream" class="stream-img">
+                            
+                            <!-- Video HUD Overlay -->
+                            <div class="video-hud-overlay">
+                                <div class="hud-top-left">
+                                    <span class="hud-tag" id="hudStatusTag">STATUS: STANDBY</span>
+                                    <span class="hud-tag" id="hudSourceTag">SRC: MACBOOK (0)</span>
+                                </div>
+                                <div class="hud-top-right">
+                                    <span class="hud-tag" id="hudFpsTag">0.0 FPS</span>
+                                    <span class="hud-tag" id="hudResTag">1280x720</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- SNAPSHOT ALERT TOAST (IN-PANEL) -->
+                        <div class="toast-bar hidden" id="snapshotToast">
+                            <span class="toast-icon">✔</span>
+                            <span class="toast-message" id="snapshotToastMsg">Snapshot captured!</span>
+                            <button class="toast-close" id="btnCloseToast">&times;</button>
+                        </div>
+                    </div>
+
+                    <!-- RIGHT COLUMN: MEASUREMENT & DETECTIONS SUMMARY -->
+                    <div class="sidebar-panels">
+                        <!-- MEASUREMENT & SCALE PANEL -->
+                        <div class="panel measurement-panel">
+                            <div class="panel-header">
+                                <h3>Planar Footprint & Scale</h3>
+                                <span class="badge-status" id="measStatusBadge">PIXEL_ONLY</span>
+                            </div>
+                            <div class="measurement-content">
+                                <div class="meas-row">
+                                    <span class="meas-label">Pixel Length:</span>
+                                    <span class="meas-val mono" id="measLengthPx">0.0 px</span>
+                                </div>
+                                <div class="meas-row">
+                                    <span class="meas-label">Pixel Width:</span>
+                                    <span class="meas-val mono" id="measWidthPx">0.0 px</span>
+                                </div>
+                                <div class="meas-row">
+                                    <span class="meas-label">Aspect Ratio:</span>
+                                    <span class="meas-val mono" id="measAspect">0.00</span>
+                                </div>
+                                <div class="divider"></div>
+                                <div class="meas-row">
+                                    <span class="meas-label">Metric Size (Est):</span>
+                                    <span class="meas-val mono text-cyan" id="measMetricCm">UNCALIBRATED</span>
+                                </div>
+                                <div class="meas-row">
+                                    <span class="meas-label">ArUco Marker #23:</span>
+                                    <span class="meas-val mono" id="measMarkerStatus">NOT DETECTED</span>
+                                </div>
+                                <div class="meas-row">
+                                    <span class="meas-label">Desk Coplanarity:</span>
+                                    <span class="meas-val" id="measCoplanarStatus">Unconfirmed</span>
+                                </div>
+                                <div class="meas-note" id="measNoteText">
+                                    Place ArUco reference marker flat on the same desk plane to estimate physical scale.
+                                </div>
+                                <div class="disclaimer-chip">
+                                    Zero-Fudge Policy: Published specs are NOT used to force camera results.
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- ACTIVE DETECTIONS PANEL -->
+                        <div class="panel detections-panel">
+                            <div class="panel-header">
+                                <h3>Active Detections</h3>
+                                <span class="badge-count-sm" id="activeDetCountBadge">0</span>
+                            </div>
+                            <div class="table-container">
+                                <table class="data-table" id="tableDetections">
+                                    <thead>
+                                        <tr>
+                                            <th>Class</th>
+                                            <th>Confidence</th>
+                                            <th>BBox (XYXY)</th>
+                                            <th>Time</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="tbodyDetections">
+                                        <tr class="empty-row">
+                                            <td colspan="4">No objects detected. Start camera to begin scanning.</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- RECENT SNAPSHOTS STRIP -->
+                <div class="panel snapshot-strip-panel">
+                    <div class="panel-header">
+                        <div class="panel-title-group">
+                            <h3>Recent Captured Snapshots</h3>
+                            <span class="panel-sub" id="snapCountText">(0 captures)</span>
+                        </div>
+                        <button class="btn btn-ghost-sm" id="btnRefreshSnapshots">Refresh</button>
+                    </div>
+                    <div class="snapshot-carousel" id="snapshotGallery">
+                        <div class="empty-gallery">No snapshots captured in this session yet. Click 'Snapshot' to capture one.</div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== VIEW 2: LIVE FEED ONLY ==================== -->
+            <section class="content-view" id="view-livefeed">
+                <div class="panel full-feed-panel">
+                    <div class="panel-header">
+                        <h2>Full-Screen AI Vision Stream</h2>
+                        <div class="feed-controls">
+                            <button class="btn btn-emerald-sm" id="btnStartCameraFeed">Start</button>
+                            <button class="btn btn-rose-sm" id="btnStopCameraFeed">Stop</button>
+                            <button class="btn btn-cyan-sm" id="btnCaptureFeed">Snapshot</button>
+                        </div>
+                    </div>
+                    <div class="full-video-frame">
+                        <img id="feedStreamImg" src="" data-src="/api/camera/stream" alt="Full Feed Stream" class="stream-img">
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== VIEW 3: DETECTIONS EXPLORER ==================== -->
+            <section class="content-view" id="view-detections">
+                <div class="panel detections-explorer-panel">
+                    <div class="panel-header">
+                        <div class="panel-title-group">
+                            <h2>Telemetry & Detections Registry</h2>
+                            <p class="panel-sub">Real-time object detection stream and verification records</p>
+                        </div>
+                        <div class="filter-group">
+                            <button class="filter-btn active" data-filter="all">All Objects</button>
+                            <button class="filter-btn" data-filter="laptop">Laptops</button>
+                            <button class="filter-btn" data-filter="person">Persons</button>
+                        </div>
+                    </div>
+                    <div class="table-container-large">
+                        <table class="data-table" id="tableFullDetections">
+                            <thead>
+                                <tr>
+                                    <th>Object Class</th>
+                                    <th>Confidence</th>
+                                    <th>Bounding Coordinates</th>
+                                    <th>Measurement Status</th>
+                                    <th>Timestamp</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tbodyFullDetections">
+                                <tr class="empty-row">
+                                    <td colspan="5">No active detection events recorded.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== VIEW 4: 3D VIRTUAL WAREHOUSE ==================== -->
+            <section class="content-view" id="view-warehouse">
+                <div class="warehouse-layout">
+                    <div class="panel warehouse-canvas-panel">
+                        <div class="panel-header">
+                            <div class="panel-title-group">
+                                <h2>Virtual Logistics 3D Hub</h2>
+                                <span class="badge-tag">THREE.JS INTERACTIVE</span>
+                            </div>
+                            <div class="warehouse-legend">
+                                <span class="legend-item"><span class="legend-color green"></span> Available</span>
+                                <span class="legend-item"><span class="legend-color cyan"></span> Occupied (Demo)</span>
+                                <span class="legend-item"><span class="legend-color gold"></span> Real Pipeline Parcel</span>
+                            </div>
+                        </div>
+                        <div class="canvas-container" id="warehouse3dContainer">
+                            <canvas id="warehouseCanvas"></canvas>
+                            <div class="canvas-hint">Drag to Orbit | Scroll to Zoom | Click any Shelf to Inspect</div>
+                        </div>
+                    </div>
+
+                    <!-- SHELF DETAILS SIDEBAR -->
+                    <div class="panel shelf-details-panel" id="shelfDetailsPanel">
+                        <div class="panel-header">
+                            <h3 id="shelfDetailTitle">Shelf: A-101</h3>
+                            <span class="badge-status" id="shelfDetailStatus">AVAILABLE</span>
+                        </div>
+                        <div class="shelf-info-body">
+                            <div class="info-row">
+                                <span>Section:</span>
+                                <strong id="shelfSection">Standard Parcels</strong>
+                            </div>
+                            <div class="info-row">
+                                <span>Tier Level:</span>
+                                <strong id="shelfTier">Tier 1 (Lower)</strong>
+                            </div>
+                            <div class="info-row">
+                                <span>Max Volume:</span>
+                                <strong class="mono" id="shelfMaxVol">35,000 cm³</strong>
+                            </div>
+                            <div class="info-row">
+                                <span>Max Weight:</span>
+                                <strong class="mono" id="shelfMaxWeight">15.0 kg</strong>
+                            </div>
+                            <div class="info-row">
+                                <span>Utilization:</span>
+                                <strong class="mono text-cyan" id="shelfUtil">65%</strong>
+                            </div>
+
+                            <div class="divider"></div>
+                            <h4>Assigned Staged Items</h4>
+                            <div class="items-list" id="shelfItemsList">
+                                <!-- Dynamic item cards -->
+                            </div>
+
+                            <div class="divider"></div>
+                            <div class="allocation-banner" id="shelfAllocationBanner">
+                                <span class="banner-title">Allocation Engine:</span>
+                                <p id="shelfAllocationText">Awaiting verified physical parcel dimensions.</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== VIEW 5: REPORTS & AUDIT ==================== -->
+            <section class="content-view" id="view-reports">
+                <div class="panel reports-panel">
+                    <div class="panel-header">
+                        <h2>System Audit & Verification Reports</h2>
+                        <button class="btn btn-ghost-sm" id="btnExportReport">Export Summary</button>
+                    </div>
+                    <div class="reports-grid">
+                        <div class="report-box">
+                            <h3>Session Statistics</h3>
+                            <div class="stat-line"><span>Total Video Frames:</span> <strong id="repTotalFrames">0</strong></div>
+                            <div class="stat-line"><span>Total Snapshots Saved:</span> <strong id="repTotalSnaps">0</strong></div>
+                            <div class="stat-line"><span>Active Device:</span> <strong id="repDevice">AVFOUNDATION</strong></div>
+                            <div class="stat-line"><span>YOLO Engine:</span> <strong id="repYolo">Ultralytics YOLOv8n</strong></div>
+                        </div>
+                        <div class="report-box">
+                            <h3>Zero-Fudge Policy Verification</h3>
+                            <p class="report-desc">All metric physical measurements are strictly computed via planar ArUco homography and refused when coplanarity or reference size is unverified.</p>
+                            <div class="chip-success">✔ Hardcoded Dimensions Guard: ACTIVE</div>
+                            <div class="chip-success">✔ Non-Coplanar Suppression: ACTIVE</div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== VIEW 6: SETTINGS ==================== -->
+            <section class="content-view" id="view-settings">
+                <div class="panel settings-panel">
+                    <div class="panel-header">
+                        <h2>Pipeline & Camera Settings</h2>
+                        <span class="badge-tag">PERSISTENT SESSION</span>
+                    </div>
+                    <div class="settings-form">
+                        <div class="setting-item">
+                            <div class="setting-text">
+                                <label for="settingConfRange"><strong>YOLO Detection Confidence Threshold</strong></label>
+                                <p>Adjust minimum confidence score for object detections (Current: <span id="confDisplay" class="mono text-cyan">0.25</span>)</p>
+                            </div>
+                            <div class="setting-control">
+                                <input type="range" id="settingConfRange" min="0.05" max="0.95" step="0.05" value="0.25">
+                            </div>
+                        </div>
+
+                        <div class="setting-item">
+                            <div class="setting-text">
+                                <strong>Inference Hardware Acceleration</strong>
+                                <p>Toggle between CPU and Apple Silicon Metal (MPS)</p>
+                            </div>
+                            <div class="setting-control">
+                                <button class="btn btn-cyan" id="btnToggleHardware">Toggle Device (CPU/MPS)</button>
+                            </div>
+                        </div>
+
+                        <div class="setting-item">
+                            <div class="setting-text">
+                                <strong>Desk Coplanarity Physical Confirmation</strong>
+                                <p>Indicates marker and laptop are placed flat on the same table surface</p>
+                            </div>
+                            <div class="setting-control">
+                                <button class="btn btn-ghost" id="btnToggleCoplanar">Toggle Confirmation</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- FULLSCREEN SNAPSHOT MODAL VIEWER -->
+    <div class="modal-overlay hidden" id="snapshotModal">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3 id="modalSnapTitle">Snapshot Viewer</h3>
+                <button class="modal-close" id="btnModalClose">&times;</button>
+            </div>
+            <div class="modal-body">
+                <img id="modalSnapImg" src="" alt="Full Resolution Snapshot">
+                <div class="modal-meta" id="modalSnapMeta"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Frontend Application Logic -->
+    <script src="/static/js/warehouse3d.js"></script>
+    <script src="/static/js/app.js"></script>
+</body>
+</html>
