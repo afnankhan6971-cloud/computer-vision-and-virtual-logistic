@@ -1,0 +1,38 @@
+# Virtual Environment
+.venv/
+env/
+venv/
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+
+# YOLO model weights, datasets, & runs (keep trained best.pt & results.csv)
+*.pt
+!runs/detect/train/weights/best.pt
+*.onnx
+datasets/
+runs/*
+!runs/detect/
+runs/detect/*
+!runs/detect/train/
+runs/detect/train/*
+!runs/detect/train/weights/
+!runs/detect/train/results.csv
+runs/detect/train/weights/*
+!runs/detect/train/weights/best.pt
+
+# Output snapshots
+snapshots/
+*.jpg
+*.png
+!markers/*.png
+
+# OS & IDE configurations
+.DS_Store
+.idea/
+.vscode/
+*.swp

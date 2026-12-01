@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VisionLive — Real-Time YOLOv11 Neural Object Detection</title>
+  <meta name="description" content="State-of-the-art real-time computer vision stream powered by YOLOv11 neural network with live telemetry and detection analytics.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-base: #060913;
+      --bg-surface: #0c1222;
+      --bg-card: rgba(16, 24, 44, 0.75);
+      --bg-card-hover: rgba(22, 33, 58, 0.85);
+      --border-subtle: rgba(56, 189, 248, 0.15);
+      --border-glow: rgba(56, 189, 248, 0.4);
+      --cyan: #00F0FF;
+      --cyan-dim: rgba(0, 240, 255, 0.2);
+      --emerald: #10B981;
+      --purple: #A855F7;
+      --amber: #F59E0B;
+      --rose: #F43F5E;
+      --text-main: #F1F5F9;
+      --text-muted: #94A3B8;
+      --text-dim: #64748B;
+      --radius-lg: 18px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+      --shadow-glow: 0 0 25px rgba(0, 240, 255, 0.18);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: radial-gradient(circle at 15% 20%, #0e1b38 0%, var(--bg-base) 60%),
+                  radial-gradient(circle at 85% 80%, #150f2f 0%, var(--bg-base) 70%);
+      background-color: var(--bg-base);
+      color: var(--text-main);
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      min-height: 100vh;
+      overflow-x: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Ambient noise background */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(rgba(0, 240, 255, 0.03) 1px, transparent 1px);
+      background-size: 24px 24px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* TOP NAVBAR */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      backdrop-filter: blur(20px);
+      background: rgba(6, 9, 19, 0.8);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 14px 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #0284c7, #06b6d4, #8b5cf6);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 0 16px rgba(0, 240, 255, 0.35);
+    }
+
+    .brand-icon svg {
+      width: 22px;
+      height: 22px;
+      fill: none;
+      stroke: #ffffff;
+      stroke-width: 2.2;
+    }
+
+    .brand-text h1 {
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      background: linear-gradient(90deg, #ffffff, #a5f3fc);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .brand-text p {
+      font-size: 0.72rem;
+      color: var(--text-dim);
+      font-family: 'JetBrains Mono', monospace;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    .nav-stats {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .badge-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(16, 24, 44, 0.8);
+      border: 1px solid var(--border-subtle);
+      border-radius: 20px;
+      padding: 6px 14px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 10px var(--emerald);
+      animation: pulseAnim 2s infinite ease-in-out;
+    }
+
+    @keyframes pulseAnim {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+
+    /* MAIN CONTAINER */
+    main {
+      flex: 1;
+      position: relative;
+      z-index: 1;
+      max-width: 1480px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 24px;
+      display: grid;
+      grid-template-columns: 1fr 380px;
+      gap: 24px;
+    }
+
+    @media (max-width: 1100px) {
+      main {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* VIDEO STREAM SECTION */
+    .stream-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      backdrop-filter: blur(16px);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .stream-card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--cyan), transparent);
+    }
+
+    .stream-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 6px;
+    }
+
+    .stream-title-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .live-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(244, 63, 94, 0.15);
+      border: 1px solid rgba(244, 63, 94, 0.4);
+      color: #fb7185;
+      font-size: 0.68rem;
+      font-weight: 700;
+      font-family: 'JetBrains Mono', monospace;
+      padding: 3px 8px;
+      border-radius: 6px;
+      letter-spacing: 0.05em;
+    }
+
+    .live-indicator .red-dot {
+      width: 6px;
+      height: 6px;
+      background: #f43f5e;
+      border-radius: 50%;
+      animation: blink 1s infinite alternate;
+    }
+
+    @keyframes blink {
+      0% { opacity: 0.3; }
+      100% { opacity: 1; }
+    }
+
+    /* Video Frame Container */
+    .video-viewport {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #03060d;
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      border: 1px solid rgba(0, 240, 255, 0.25);
+      box-shadow: var(--shadow-glow);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .video-stream-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    /* Cybernetic HUD Overlays */
+    .hud-corner {
+      position: absolute;
+      width: 20px;
+      height: 20px;
+      border-color: var(--cyan);
+      border-style: solid;
+      pointer-events: none;
+      z-index: 5;
+    }
+    .hud-tl { top: 12px; left: 12px; border-width: 2px 0 0 2px; }
+    .hud-tr { top: 12px; right: 12px; border-width: 2px 2px 0 0; }
+    .hud-bl { bottom: 12px; left: 12px; border-width: 0 0 2px 2px; }
+    .hud-br { bottom: 12px; right: 12px; border-width: 0 2px 2px 0; }
+
+    .hud-ticker {
+      position: absolute;
+      top: 14px;
+      right: 40px;
+      background: rgba(3, 8, 20, 0.75);
+      border: 1px solid rgba(0, 240, 255, 0.3);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      color: var(--cyan);
+      backdrop-filter: blur(8px);
+      z-index: 6;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Stream Action Bar below video */
+    .stream-controls-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 4px;
+    }
+
+    .stat-chip {
+      background: rgba(16, 24, 44, 0.6);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 6px 12px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .stat-chip strong {
+      color: var(--text-main);
+      font-weight: 600;
+    }
+
+    .btn-action {
+      background: linear-gradient(135deg, rgba(0, 240, 255, 0.15), rgba(59, 130, 246, 0.15));
+      border: 1px solid rgba(0, 240, 255, 0.4);
+      color: #e0f2fe;
+      padding: 8px 16px;
+      border-radius: var(--radius-sm);
+      font-size: 0.8rem;
+      font-weight: 600;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.2s ease;
+    }
+
+    .btn-action:hover {
+      background: linear-gradient(135deg, rgba(0, 240, 255, 0.25), rgba(59, 130, 246, 0.25));
+      border-color: var(--cyan);
+      box-shadow: 0 0 14px rgba(0, 240, 255, 0.3);
+      transform: translateY(-1px);
+    }
+
+    /* SIDEBAR / TELEMETRY PANEL */
+    .sidebar-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    /* Metric Cards Grid */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+
+    .metric-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      backdrop-filter: blur(12px);
+      transition: border-color 0.2s;
+    }
+
+    .metric-card:hover {
+      border-color: var(--border-glow);
+    }
+
+    .metric-val {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 1.4rem;
+      font-weight: 700;
+      color: #ffffff;
+      line-height: 1.2;
+    }
+
+    .metric-val.cyan { color: var(--cyan); }
+    .metric-val.emerald { color: var(--emerald); }
+    .metric-val.purple { color: var(--purple); }
+
+    .metric-lbl {
+      font-size: 0.68rem;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-top: 4px;
+      font-weight: 600;
+    }
+
+    /* Live Object Detection Feed */
+    .panel-box {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 18px;
+      backdrop-filter: blur(14px);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .panel-box-title {
+      font-size: 0.85rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .detection-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 220px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    .detection-list::-webkit-scrollbar {
+      width: 4px;
+    }
+    .detection-list::-webkit-scrollbar-thumb {
+      background: rgba(56, 189, 248, 0.2);
+      border-radius: 4px;
+    }
+
+    .detection-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(12, 18, 34, 0.8);
+      border: 1px solid rgba(56, 189, 248, 0.12);
+      padding: 8px 12px;
+      border-radius: var(--radius-sm);
+      animation: fadeIn 0.25s ease;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .det-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .det-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 2px 8px;
+      border-radius: 4px;
+      background: rgba(0, 240, 255, 0.15);
+      color: var(--cyan);
+      border: 1px solid rgba(0, 240, 255, 0.3);
+    }
+
+    .det-conf {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 24px 12px;
+      color: var(--text-dim);
+      font-size: 0.82rem;
+      font-style: italic;
+    }
+
+    /* Control Controls */
+    .control-row {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .control-label-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .control-value {
+      font-family: 'JetBrains Mono', monospace;
+      color: var(--cyan);
+      font-weight: 600;
+    }
+
+    input[type=range] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      background: rgba(30, 41, 59, 0.8);
+      border-radius: 4px;
+      outline: none;
+    }
+
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 10px var(--cyan);
+      cursor: pointer;
+      transition: transform 0.1s;
+    }
+
+    input[type=range]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+
+    /* Toggle switches */
+    .switch-group {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .switch-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 40px;
+      height: 22px;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background-color: rgba(30, 41, 59, 0.9);
+      transition: .3s;
+      border-radius: 24px;
+      border: 1px solid var(--border-subtle);
+    }
+
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 16px;
+      width: 16px;
+      left: 2px;
+      bottom: 2px;
+      background-color: #cbd5e1;
+      transition: .3s;
+      border-radius: 50%;
+    }
+
+    input:checked + .slider {
+      background-color: rgba(0, 240, 255, 0.3);
+      border-color: var(--cyan);
+    }
+
+    input:checked + .slider:before {
+      transform: translateX(18px);
+      background-color: var(--cyan);
+      box-shadow: 0 0 8px var(--cyan);
+    }
+
+    /* FOOTER */
+    footer {
+      border-top: 1px solid var(--border-subtle);
+      background: rgba(6, 9, 19, 0.9);
+      padding: 14px 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.75rem;
+      color: var(--text-dim);
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .footer-left {
+      display: flex;
+      gap: 16px;
+    }
+
+    .url-chip {
+      color: var(--cyan);
+      background: rgba(0, 240, 255, 0.08);
+      padding: 2px 8px;
+      border-radius: 4px;
+      border: 1px solid rgba(0, 240, 255, 0.2);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- TOP HEADER -->
+  <header>
+    <div class="brand">
+      <div class="brand-icon">
+        <svg viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+          <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+          <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+          <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1>VisionLive AI</h1>
+        <p>YOLOv11 Neural Detection Engine</p>
+      </div>
+    </div>
+
+    <div class="nav-stats">
+      <div class="badge-pill">
+        <span class="pulse-dot" id="streamStatusDot"></span>
+        <span id="streamStatusText">CONNECTING</span>
+      </div>
+      <div class="badge-pill" id="uptimeBadge">
+        UPTIME: 00:00
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN DASHBOARD CONTENT -->
+  <main>
+    <!-- LEFT: VIDEO STREAM & HUD -->
+    <section class="stream-card">
+      <div class="stream-header">
+        <div class="stream-title-group">
+          <div class="live-indicator" id="liveIndicator">
+            <span class="red-dot" id="liveDot"></span> <span id="liveBadgeText">STANDBY</span>
+          </div>
+          <span style="font-size: 0.8rem; color: var(--text-muted); font-weight: 500;">Camera #0 &bull; 1280&times;720 HD</span>
+        </div>
+        <div style="font-family: 'JetBrains Mono', monospace; font-size: 0.75rem; color: var(--cyan);" id="streamClock">
+          00:00:00 UTC
+        </div>
+      </div>
+
+      <!-- VIDEO VIEWPORT -->
+      <div class="video-viewport" id="videoViewport">
+        <div class="hud-corner hud-tl"></div>
+        <div class="hud-corner hud-tr"></div>
+        <div class="hud-corner hud-bl"></div>
+        <div class="hud-corner hud-br"></div>
+
+        <div class="hud-ticker" id="hudFpsTicker">
+          <span>FPS:</span> <strong id="hudFpsVal">--</strong>
+        </div>
+
+        <img id="videoStream" class="video-stream-img" src="/video_feed" alt="Live YOLO Object Detection Feed">
+      </div>
+
+      <!-- STREAM BOTTOM BAR -->
+      <div class="stream-controls-bar">
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+          <div class="stat-chip">Latency: <strong id="inferTimeChip">-- ms</strong></div>
+          <div class="stat-chip" style="display: flex; align-items: center; gap: 8px;">
+            <span>Model:</span>
+            <select id="modelSelector" onchange="switchModel(this.value)" style="background: rgba(12, 18, 34, 0.95); color: var(--cyan); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 3px 8px; font-family: 'JetBrains Mono', monospace; font-size: 0.75rem; outline: none; cursor: pointer;">
+              {% for k, m in available_models.items() %}
+              <option value="{{ k }}" {% if k == model_key %}selected{% endif %}>{{ m.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 8px;">
+          <button class="btn-action" id="snapshotBtn" onclick="takeSnapshot()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+              <circle cx="12" cy="13" r="4"/>
+            </svg>
+            Snapshot
+          </button>
+          <button class="btn-action" id="fullscreenBtn" onclick="toggleFullscreen()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+            </svg>
+            Fullscreen
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT: TELEMETRY & CONTROLS -->
+    <aside class="sidebar-panel">
+      <!-- 3 METRIC CARDS -->
+      <div class="metrics-grid">
+        <div class="metric-card">
+          <div class="metric-val cyan" id="metricCount">0</div>
+          <div class="metric-lbl">Objects</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-val emerald" id="metricFps">0.0</div>
+          <div class="metric-lbl">Stream FPS</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-val purple" id="metricInfer">0</div>
+          <div class="metric-lbl">Infer ms</div>
+        </div>
+      </div>
+
+      <!-- DETECTED OBJECTS FEED -->
+      <div class="panel-box">
+        <div class="panel-box-title">
+          <span>Active Targets</span>
+          <span id="targetBadge" style="color: var(--cyan); font-family: 'JetBrains Mono', monospace; font-size: 0.72rem;">0 DETECTED</span>
+        </div>
+
+        <div class="detection-list" id="detectionList">
+          <div class="empty-state">Looking for objects in camera view...</div>
+        </div>
+      </div>
+
+      <!-- REAL-TIME CONTROLS -->
+      <div class="panel-box">
+        <div class="panel-box-title">
+          <span>Engine Controls</span>
+        </div>
+
+        <!-- Confidence Slider -->
+        <div class="control-row">
+          <div class="control-label-row">
+            <span>Confidence Threshold</span>
+            <span class="control-value" id="confValDisplay">{{ conf_percent }}%</span>
+          </div>
+          <input type="range" id="confSlider" min="15" max="85" value="{{ conf_percent }}" oninput="updateConfidence(this.value)">
+        </div>
+
+        <!-- Toggles -->
+        <div class="switch-group" style="margin-top: 6px;">
+          <div class="switch-item">
+            <span>Mirror / Flip Stream</span>
+            <label class="switch">
+              <input type="checkbox" id="flipSwitch" {% if flip %}checked{% endif %} onchange="updateSettings()">
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="switch-item">
+            <span>Bounding Box HUD</span>
+            <label class="switch">
+              <input type="checkbox" id="boxesSwitch" {% if show_boxes %}checked{% endif %} onchange="updateSettings()">
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="switch-item">
+            <span>Class & Confidence Labels</span>
+            <label class="switch">
+              <input type="checkbox" id="labelsSwitch" {% if show_labels %}checked{% endif %} onchange="updateSettings()">
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- FOOTER -->
+  <footer>
+    <div class="footer-left">
+      <span>SERVER: <span class="url-chip">http://localhost:5000</span></span>
+      <span>LAN: <span class="url-chip">http://127.0.0.1:5000</span></span>
+    </div>
+    <div>VisionLive Detection Engine &bull; YOLOv11 &bull; OpenCV DirectShow</div>
+  </footer>
+
+  <script>
+    // Live Clock
+    function updateClock() {
+      const now = new Date();
+      document.getElementById('streamClock').innerText = now.toTimeString().split(' ')[0] + ' LOCAL';
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    let currentModelKey = {{ model_key | tojson }};
+    let confDebounceTimer = null;
+
+    // Telemetry Polling
+    async function pollStats() {
+      try {
+        const res = await fetch('/api/stats');
+        if (!res.ok) return;
+        const data = await res.json();
+
+        // Update online status indicators
+        const online = Boolean(data.camera_online);
+        const dotEl = document.getElementById('streamStatusDot');
+        const statusTextEl = document.getElementById('streamStatusText');
+        const liveTextEl = document.getElementById('liveBadgeText');
+        if (dotEl && statusTextEl && liveTextEl) {
+          dotEl.style.background = online ? 'var(--emerald)' : 'var(--amber)';
+          dotEl.style.boxShadow = online ? '0 0 10px var(--emerald)' : '0 0 10px var(--amber)';
+          statusTextEl.innerText = online ? 'STREAM ACTIVE' : 'CAMERA STANDBY';
+          liveTextEl.innerText = online ? 'LIVE FEED' : 'STANDBY';
+        }
+
+        // Keep model selector in sync
+        const modelSel = document.getElementById('modelSelector');
+        if (modelSel && data.model_key && !modelSel.disabled && modelSel.value !== data.model_key) {
+          modelSel.value = data.model_key;
+          currentModelKey = data.model_key;
+        }
+
+        // Update metric values
+        document.getElementById('metricCount').innerText = data.count || 0;
+        document.getElementById('metricFps').innerText = data.fps ? data.fps.toFixed(1) : '0.0';
+        document.getElementById('hudFpsVal').innerText = data.fps ? data.fps.toFixed(1) : '--';
+        const inferMs = Math.round(data.inference_time_ms || 0);
+        document.getElementById('metricInfer').innerText = inferMs;
+        document.getElementById('inferTimeChip').innerText = inferMs + ' ms';
+        document.getElementById('targetBadge').innerText = (data.count || 0) + ' DETECTED';
+
+        // Format uptime
+        const up = data.uptime_seconds || 0;
+        const mins = String(Math.floor(up / 60)).padStart(2, '0');
+        const secs = String(up % 60).padStart(2, '0');
+        document.getElementById('uptimeBadge').innerText = `UPTIME: ${mins}:${secs}`;
+
+        // Render detected items
+        const listEl = document.getElementById('detectionList');
+        if (!data.detections || data.detections.length === 0) {
+          listEl.innerHTML = online
+            ? '<div class="empty-state">Looking for objects in camera view...</div>'
+            : '<div class="empty-state">Waiting for webcam connection...</div>';
+        } else {
+          listEl.innerHTML = data.detections.map(d => `
+            <div class="detection-item">
+              <div class="det-left">
+                <span class="det-badge">${escapeHtml(String(d.class))}</span>
+              </div>
+              <div class="det-conf">${Math.round(d.confidence * 100)}%</div>
+            </div>
+          `).join('');
+        }
+      } catch (err) {
+        console.error('Stats poll error:', err);
+      }
+    }
+    setInterval(pollStats, 500);
+    pollStats();
+
+    // Update confidence threshold
+    function updateConfidence(val) {
+      document.getElementById('confValDisplay').innerText = val + '%';
+      clearTimeout(confDebounceTimer);
+      confDebounceTimer = setTimeout(() => {
+        fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conf: Number(val) / 100.0 })
+        }).catch(err => console.error('Failed to update confidence:', err));
+      }, 60);
+    }
+
+    // Update switches
+    function updateSettings() {
+      const flip = document.getElementById('flipSwitch').checked;
+      const show_boxes = document.getElementById('boxesSwitch').checked;
+      const show_labels = document.getElementById('labelsSwitch').checked;
+
+      fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ flip, show_boxes, show_labels })
+      }).catch(err => console.error('Failed to update settings:', err));
+    }
+
+    // Switch active YOLO model dynamically
+    async function switchModel(modelKey) {
+      const selector = document.getElementById('modelSelector');
+      const previousKey = currentModelKey;
+      selector.disabled = true;
+      try {
+        const res = await fetch('/api/switch_model', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: modelKey })
+        });
+        const data = await res.json();
+        if (!res.ok || data.status !== 'success') {
+          throw new Error(data.message || 'Model switch failed');
+        }
+        currentModelKey = modelKey;
+      } catch (err) {
+        console.error('Failed to switch model:', err);
+        selector.value = previousKey;
+        alert('Could not switch model: ' + err.message);
+      } finally {
+        selector.disabled = false;
+      }
+    }
+
+    // Snapshot download
+    function takeSnapshot() {
+      const img = document.getElementById('videoStream');
+      if (!img || !img.complete || img.naturalWidth === 0) {
+        alert('Video stream is not ready yet.');
+        return;
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+      const link = document.createElement('a');
+      link.download = `yolo_snapshot_${Date.now()}.jpg`;
+      link.href = canvas.toDataURL('image/jpeg');
+      link.click();
+    }
+
+    // Toggle fullscreen
+    function toggleFullscreen() {
+      const elem = document.getElementById('videoViewport');
+      if (!document.fullscreenElement) {
+        elem.requestFullscreen().catch(err => alert(err.message));
+      } else {
+        document.exitFullscreen();
+      }
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>'"]/g, tag => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        "'": '&#39;',
+        '"': '&quot;'
+      }[tag] || tag));
+    }
+  </script>
+</body>
+</html>
