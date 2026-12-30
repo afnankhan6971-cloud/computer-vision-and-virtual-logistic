@@ -23,9 +23,11 @@ import cv2
 import numpy as np
 
 from src.camera import CameraManager, CameraError
+from src.config import AppConfig
 from src.detector import YOLODetector, Detection
 from src.aruco_utils import ArUcoDetectorWrapper, ArUcoDetection
 from src.measurement import LaptopDimensionEstimator, LaptopMeasurement
+from src.services.db_persistence import db_persistence, get_active_db_status
 
 logger = logging.getLogger("visionlogix.pipeline")
 
@@ -46,10 +48,13 @@ class VisionLogixPipeline:
         self._worker_thread: Optional[threading.Thread] = None
 
         # Camera & Hardware state
+        self.config = AppConfig()
         self.camera_manager: Optional[CameraManager] = None
         self.active_source: str = "macbook"  # "macbook" (index 0) or "iphone" (index 1)
         self.active_device_index: int = 0
+        self.active_backend: str = "NONE"
         self.is_running: bool = False
+        self.has_received_frame: bool = False
         self.error_message: Optional[str] = None
         self.status_message: str = "PIPELINE_STANDBY"
 
@@ -105,6 +110,115 @@ class VisionLogixPipeline:
     # Camera Lifecycle Control (Idempotent & Thread-safe)
     # -------------------------------------------------------------------------
 
+    def _resolve_device_index(self, source: str) -> int:
+        """Map logical camera source name to OpenCV device index."""
+        normalized = (source or "macbook").strip().lower()
+        if normalized == "iphone":
+            return 1
+        return 0
+
+    def _set_standby_jpeg(self, message: str):
+        """Render and store a standby/diagnostic JPEG frame for MJPEG stream consumers."""
+        with self._frame_lock:
+            self.frame_seq += 1
+            standby = self._render_standby_frame(message)
+            ret, buf = cv2.imencode(".jpg", standby, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            if ret:
+                self.latest_jpeg_bytes = buf.tobytes()
+
+    def _start_internal(self, source: str) -> Tuple[bool, str]:
+        """Internal camera start helper (must be called with self._lock held)."""
+        normalized_source = (source or "macbook").strip().lower()
+        if normalized_source not in ("macbook", "iphone"):
+            err_str = f"Unsupported camera source '{source}'. Expected 'macbook' or 'iphone'."
+            self.error_message = err_str
+            self.status_message = "CAMERA_UNAVAILABLE"
+            return False, err_str
+
+        if self._worker_thread and not self._worker_thread.is_alive():
+            self._worker_thread = None
+            self.is_running = False
+
+        if self.camera_manager:
+            try:
+                self.camera_manager.release()
+            except Exception:
+                pass
+            self.camera_manager = None
+            time.sleep(0.20)
+
+        self.active_source = normalized_source
+        dev_idx = self._resolve_device_index(normalized_source)
+        self.active_device_index = dev_idx
+        self.has_received_frame = False
+        self.error_message = None
+        self.status_message = "CAMERA_INITIALIZING"
+
+        logger.info(f"Starting camera source '{normalized_source}' at index {dev_idx}...")
+        self.camera_manager = CameraManager(
+            camera_index=dev_idx,
+            target_width=self.resolution[0],
+            target_height=self.resolution[1],
+            destroy_windows=False,
+        )
+
+        try:
+            self.camera_manager.start(
+                warmup_timeout_sec=self.config.camera_warmup_timeout_sec,
+                max_retries=self.config.camera_init_retries,
+                retry_delay_sec=self.config.camera_retry_delay_sec,
+            )
+            self.active_backend = self.camera_manager.backend_name
+            self.error_message = None
+        except CameraError as ce:
+            reason = getattr(ce, "summary", None) or "Hardware device could not be acquired."
+            err_str = (
+                f"Failed to initialize camera '{normalized_source}' (device {dev_idx}): {reason} "
+                "Verify macOS Camera permissions in System Settings -> Privacy & Security -> Camera "
+                "and ensure no other app is locking the camera."
+            )
+            if normalized_source == "iphone":
+                err_str += " For Continuity Camera, ensure your iPhone is unlocked, nearby, or connected via USB."
+            self.is_running = False
+            self.has_received_frame = False
+            self.active_backend = "NONE"
+            self.error_message = err_str
+            self.status_message = "CAMERA_UNAVAILABLE"
+            logger.error(err_str)
+            if self.camera_manager:
+                self.camera_manager.release()
+                self.camera_manager = None
+            self._set_standby_jpeg(f"CAMERA UNAVAILABLE ({normalized_source.upper()})")
+            return False, err_str
+        except Exception as e:
+            err_str = f"Unexpected camera startup error on '{normalized_source}' (device {dev_idx}): {e}"
+            self.is_running = False
+            self.has_received_frame = False
+            self.active_backend = "NONE"
+            self.error_message = err_str
+            self.status_message = "CAMERA_UNAVAILABLE"
+            logger.exception(err_str)
+            if self.camera_manager:
+                self.camera_manager.release()
+                self.camera_manager = None
+            self._set_standby_jpeg(f"CAMERA ERROR ({normalized_source.upper()})")
+            return False, err_str
+
+        # Keep status as CAMERA_INITIALIZING until _worker_loop reads and encodes a valid frame.
+        self._stop_event.clear()
+        self._worker_thread = threading.Thread(
+            target=self._worker_loop,
+            name=f"VisionLogixWorker-{normalized_source}",
+            daemon=True,
+        )
+        self.is_running = True
+        self._worker_thread.start()
+        logger.info(
+            f"VisionLogix pipeline worker started for source '{normalized_source}' "
+            f"(backend={self.active_backend})."
+        )
+        return True, f"Camera '{normalized_source}' initialized via {self.active_backend}."
+
     def start(self, source: str = "macbook") -> Tuple[bool, str]:
         """Start the camera acquisition and inference loop.
 
@@ -115,93 +229,52 @@ class VisionLogixPipeline:
             Tuple of (success: bool, message: str)
         """
         with self._lock:
-            if self.is_running:
-                if self.active_source == source:
-                    return True, f"Camera already running on source '{source}'."
-                logger.info(f"Switching active camera source from '{self.active_source}' to '{source}'...")
+            normalized_source = (source or "macbook").strip().lower()
+            worker_alive = bool(self._worker_thread and self._worker_thread.is_alive())
+            if self.is_running and worker_alive:
+                if self.active_source == normalized_source:
+                    return True, f"Camera already running on source '{normalized_source}'."
+                logger.info(
+                    f"Switching active camera source from '{self.active_source}' to '{normalized_source}'..."
+                )
                 self._stop_internal()
                 # Give macOS AVFoundation 0.35s to unbind old device session
                 time.sleep(0.35)
+            elif self.is_running or self.camera_manager is not None or self._worker_thread is not None:
+                # Clean up stale state from an exited worker before starting fresh
+                self._stop_internal()
 
-            # Clean up any lingering camera manager instance
-            if self.camera_manager:
-                try:
-                    self.camera_manager.release()
-                except Exception:
-                    pass
-                self.camera_manager = None
-                time.sleep(0.20)
-
-            self.active_source = source
-            dev_idx = 0 if source == "macbook" else 1
-            self.active_device_index = dev_idx
-
-            logger.info(f"Starting camera source '{source}' at index {dev_idx}...")
-            self.camera_manager = CameraManager(
-                camera_index=dev_idx,
-                target_width=self.resolution[0],
-                target_height=self.resolution[1],
-            )
-
-            try:
-                self.camera_manager.start(warmup_timeout_sec=3.5)
-                self.error_message = None
-                self.status_message = "STREAMING_ACTIVE"
-            except CameraError as ce:
-                err_str = f"Failed to initialize camera '{source}' (device {dev_idx})."
-                if source == "iphone":
-                    err_str += " iPhone Continuity Camera not responding or requires unlock/setup."
-                self.error_message = err_str
-                self.status_message = "CAMERA_UNAVAILABLE"
-                logger.error(f"{err_str} Details: {ce}")
-                if self.camera_manager:
-                    self.camera_manager.release()
-                    self.camera_manager = None
-                return False, err_str
-            except Exception as e:
-                err_str = f"Unexpected camera startup error on '{source}': {e}"
-                self.error_message = err_str
-                self.status_message = "ERROR"
-                logger.exception(err_str)
-                if self.camera_manager:
-                    self.camera_manager.release()
-                    self.camera_manager = None
-                return False, err_str
-
-            # Launch dedicated acquisition & inference thread
-            self._stop_event.clear()
-            self._worker_thread = threading.Thread(
-                target=self._worker_loop,
-                name="VisionLogixWorker",
-                daemon=True,
-            )
-            self._worker_thread.start()
-            self.is_running = True
-            logger.info(f"VisionLogix pipeline worker started for source '{source}'.")
-            return True, f"Camera '{source}' started successfully."
+            return self._start_internal(normalized_source)
 
     def stop(self) -> Tuple[bool, str]:
         """Stop the camera and safely release all hardware handles."""
         with self._lock:
-            if not self.is_running and self.camera_manager is None:
+            if not self.is_running and self.camera_manager is None and self._worker_thread is None:
+                self.status_message = "CAMERA_STOPPED"
+                self.has_received_frame = False
                 return True, "Camera is already stopped."
             self._stop_internal()
             return True, "Camera stopped and released."
 
     def restart(self, source: Optional[str] = None) -> Tuple[bool, str]:
-        """Restart the current camera source or switch to a new source with clean AVFoundation decouple."""
-        target_source = source or self.active_source
-        logger.info(f"Restarting camera pipeline on source '{target_source}'...")
-        self.stop()
-        # Give macOS AVFoundation 0.40s to cleanly unbind the previous capture session
-        time.sleep(0.40)
-        return self.start(source=target_source)
+        """Restart the current camera source or switch to a new source under lock."""
+        with self._lock:
+            target_source = (source or self.active_source or "macbook").strip().lower()
+            logger.info(f"Restarting camera pipeline on source '{target_source}'...")
+            self._stop_internal()
+            # Give macOS AVFoundation 0.40s to cleanly unbind the previous capture session
+            time.sleep(0.40)
+            return self._start_internal(target_source)
 
     def _stop_internal(self):
         """Internal worker teardown helper (must be called with _lock held)."""
         logger.info("Signaling camera worker loop to stop...")
         self._stop_event.set()
-        if self._worker_thread and self._worker_thread.is_alive():
+        if (
+            self._worker_thread
+            and self._worker_thread.is_alive()
+            and self._worker_thread is not threading.current_thread()
+        ):
             self._worker_thread.join(timeout=3.0)
         self._worker_thread = None
 
@@ -214,57 +287,115 @@ class VisionLogixPipeline:
                 self.camera_manager = None
 
         self.is_running = False
+        self.has_received_frame = False
+        self.active_backend = "NONE"
         self.status_message = "CAMERA_STOPPED"
         self.current_fps = 0.0
         self.active_detections = []
         self.estimator.reset_smoothing()
 
-        # Update latest JPEG to standby frame
-        with self._frame_lock:
-            self.frame_seq += 1
-            standby = self._render_standby_frame(f"CAMERA STOPPED ({self.active_source.upper()})")
-            ret, buf = cv2.imencode(".jpg", standby, [cv2.IMWRITE_JPEG_QUALITY, 85])
-            if ret:
-                self.latest_jpeg_bytes = buf.tobytes()
+        self._set_standby_jpeg(f"CAMERA STOPPED ({self.active_source.upper()})")
         logger.info("Camera pipeline fully stopped and cleaned up.")
 
     # -------------------------------------------------------------------------
     # Background Capture & Inference Loop
     # -------------------------------------------------------------------------
 
+    def _recover_camera_in_worker(self) -> bool:
+        """Attempt safe in-place camera reopen if the live stream drops frames."""
+        if self._stop_event.is_set():
+            return False
+
+        self.status_message = "CAMERA_RECOVERING"
+        logger.warning(
+            f"Attempting camera recovery for '{self.active_source}' (device {self.active_device_index})..."
+        )
+        if self.camera_manager:
+            try:
+                self.camera_manager.release()
+            except Exception:
+                pass
+            self.camera_manager = None
+
+        time.sleep(self.config.camera_retry_delay_sec)
+        if self._stop_event.is_set():
+            return False
+
+        new_mgr = CameraManager(
+            camera_index=self.active_device_index,
+            target_width=self.resolution[0],
+            target_height=self.resolution[1],
+            destroy_windows=False,
+        )
+        try:
+            new_mgr.start(
+                warmup_timeout_sec=self.config.camera_warmup_timeout_sec,
+                max_retries=1,
+            )
+            if self._stop_event.is_set():
+                new_mgr.release()
+                return False
+            self.camera_manager = new_mgr
+            self.active_backend = new_mgr.backend_name
+            logger.info(f"Camera '{self.active_source}' recovered via {self.active_backend}.")
+            return True
+        except Exception as e:
+            new_mgr.release()
+            logger.warning(f"Camera recovery failed for '{self.active_source}': {e}")
+            return False
+
     def _worker_loop(self):
         """Dedicated background thread capturing frames, running YOLO/ArUco, and rendering annotations."""
         fps_frame_count = 0
         fps_prev_time = time.perf_counter()
         consecutive_empty = 0
+        recovery_attempts = 0
 
         while not self._stop_event.is_set():
-            if not self.camera_manager:
+            cam = self.camera_manager
+            if not cam:
                 break
 
-            ret, frame = self.camera_manager.read_frame()
+            ret, frame = cam.read_frame()
             if not ret or frame is None or frame.size == 0:
                 consecutive_empty += 1
                 if consecutive_empty % 15 == 1:
                     logger.warning(
                         f"Camera read_frame returned empty frame ({consecutive_empty} consecutive). Retrying..."
                     )
-                if consecutive_empty >= 25:  # ~1.2s of dropped frames
+                if consecutive_empty >= 25:  # ~1.25s of dropped frames
+                    if recovery_attempts < self.config.camera_max_recovery_attempts:
+                        recovery_attempts += 1
+                        if self._recover_camera_in_worker():
+                            consecutive_empty = 0
+                            continue
+
                     logger.error(
-                        f"Camera stream lost for '{self.active_source}'. Transitioning to disconnected state..."
+                        f"Camera stream lost for '{self.active_source}'. Releasing handle and stopping worker..."
                     )
+                    if self.camera_manager:
+                        try:
+                            self.camera_manager.release()
+                        except Exception:
+                            pass
+                        self.camera_manager = None
+                    self.is_running = False
+                    self.has_received_frame = False
+                    self.active_backend = "NONE"
+                    self.current_fps = 0.0
+                    self.active_detections = []
                     self.status_message = "CAMERA_DISCONNECTED"
-                    self.error_message = f"Camera '{self.active_source}' signal interrupted or pre-empted."
-                    with self._frame_lock:
-                        err_frame = self._render_standby_frame(f"CAMERA LOST ({self.active_source.upper()})")
-                        ret_e, buf_e = cv2.imencode(".jpg", err_frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
-                        if ret_e:
-                            self.latest_jpeg_bytes = buf_e.tobytes()
+                    self.error_message = (
+                        f"Camera '{self.active_source}' (device {self.active_device_index}) stopped returning "
+                        "frames and recovery failed. Check permissions or hardware connection."
+                    )
+                    self._set_standby_jpeg(f"CAMERA LOST ({self.active_source.upper()})")
                     break
                 time.sleep(0.05)
                 continue
 
             consecutive_empty = 0
+            recovery_attempts = 0
 
             self.total_frames += 1
             now = time.perf_counter()
@@ -342,6 +473,17 @@ class VisionLogixPipeline:
                 active_list.append(det_record)
                 self.detections_history.append(det_record)
 
+                # Non-blocking, throttled persistence (never blocks camera/YOLO loop)
+                try:
+                    db_persistence.record_detection_if_meaningful(
+                        object_class=det.class_name,
+                        confidence=float(det.confidence),
+                        bounding_box=[int(x1), int(y1), int(x2), int(y2)],
+                        model_name=self.yolo_detector.model_name,
+                    )
+                except Exception as db_exc:
+                    logger.debug(f"Skipped detection DB log: {db_exc}")
+
             self.active_detections = active_list
 
             # 7. Update structured measurement dict for frontend
@@ -375,6 +517,10 @@ class VisionLogixPipeline:
                     self.latest_raw_frame = frame
                     self.latest_annotated_frame = annotated
                     self.latest_jpeg_bytes = jpeg_buf.tobytes()
+                if not self._stop_event.is_set():
+                    self.has_received_frame = True
+                    self.status_message = "CAMERA_ACTIVE"
+                    self.error_message = None
 
             # Throttle slightly to avoid pegging CPU at excessive rates (>45 FPS)
             time.sleep(0.015)
@@ -480,6 +626,20 @@ class VisionLogixPipeline:
             "detections_count": len(self.active_detections),
             "measurement_status": self.latest_measurement.get("validation_status", "UNKNOWN"),
         }
+        try:
+            db_persistence.record_snapshot_metadata(
+                filename=filename,
+                file_path=f"snapshots/{filename}",
+                metadata={
+                    "size_bytes": size_bytes,
+                    "source": self.active_source,
+                    "detections_count": len(self.active_detections),
+                    "measurement_status": record["measurement_status"],
+                    "timestamp": record["timestamp"],
+                },
+            )
+        except Exception as db_exc:
+            logger.debug(f"Skipped snapshot DB metadata log: {db_exc}")
         logger.info(f"Captured snapshot '{filename}' ({size_bytes} bytes).")
         return record
 
@@ -573,9 +733,11 @@ class VisionLogixPipeline:
         return {
             "backend_online": True,
             "is_running": self.is_running,
+            "has_received_frame": self.has_received_frame,
             "status_message": self.status_message,
             "active_source": self.active_source,
             "device_index": self.active_device_index,
+            "camera_backend": self.active_backend,
             "fps": self.current_fps,
             "resolution": {"width": self.resolution[0], "height": self.resolution[1]},
             "yolo_device": self.yolo_detector.device.upper(),
@@ -587,6 +749,7 @@ class VisionLogixPipeline:
             "marker": self.latest_marker,
             "user_coplanar_confirmed": self.user_coplanar_confirmed,
             "error_message": self.error_message,
+            "database": get_active_db_status(),
             "timestamp": datetime.datetime.now().isoformat(),
         }
 

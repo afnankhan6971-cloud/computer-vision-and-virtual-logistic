@@ -19,7 +19,12 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from src.api.database_routes import router as database_router
 from src.api.pipeline import pipeline
+from src.database import dispose_engine, init_db, is_available, session_scope
+from src.repositories import WarehouseRepository
+from src.services.db_persistence import active_backend_mode, db_persistence
+from src.supabase_client import supabase_client
 
 logging.basicConfig(
     level=logging.INFO,
@@ -38,9 +43,22 @@ async def lifespan(app: FastAPI):
     """Lifecycle startup and shutdown handler."""
     logger.info("VisionLogix Web Backend starting up...")
     SNAPSHOTS_DIR.mkdir(exist_ok=True)
+    # Check Supabase REST API first (Option 2), else initialize SQLAlchemy PostgreSQL (Option 1)
+    if active_backend_mode() == "supabase_rest":
+        status = supabase_client.check_connection(verify_tables=True)
+        if status.get("connected") and status.get("tables_initialized"):
+            logger.info("Supabase REST (HTTPS) connected and all 8 tables verified.")
+        elif status.get("connected"):
+            logger.warning(status.get("last_error") or "Supabase connected; run supabase_schema.sql.")
+        else:
+            logger.warning("Supabase REST unavailable: %s", status.get("last_error"))
+    else:
+        init_db(seed_defaults=True)
     yield
-    logger.info("VisionLogix Web Backend shutting down. Releasing camera hardware...")
+    logger.info("VisionLogix Web Backend shutting down. Releasing camera hardware and DB pool...")
     pipeline.stop()
+    db_persistence.shutdown()
+    dispose_engine()
 
 
 app = FastAPI(
@@ -58,6 +76,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Register Supabase PostgreSQL database API routes
+app.include_router(database_router)
 
 
 # -----------------------------------------------------------------------------
@@ -313,11 +334,89 @@ def get_warehouse_shelves():
         },
     ]
 
+    db_synced = False
+    if active_backend_mode() == "supabase_rest" and supabase_client.is_available():
+        try:
+            db_shelves_list = supabase_client.list_rows(
+                "warehouse_shelves", order_by="shelf_code", desc=False, limit=100
+            )
+            db_items_list = supabase_client.list_rows("inventory_items", limit=500)
+            items_by_shelf = {}
+            for item in db_items_list:
+                sid = item.get("shelf_id")
+                if sid is not None:
+                    items_by_shelf.setdefault(sid, []).append(item)
+            if db_shelves_list:
+                db_synced = True
+                db_map = {r["shelf_code"]: r for r in db_shelves_list}
+                for shelf in shelves:
+                    row = db_map.get(shelf["id"])
+                    if not row:
+                        continue
+                    shelf["position"] = [row["position_x"], row["position_y"], row["position_z"]]
+                    shelf["max_volume_cm3"] = row["capacity"]
+                    if row["capacity"] > 0 and not (shelf["id"] == "B-201" and has_valid_laptop):
+                        shelf["current_utilization_pct"] = round(
+                            min(100.0, (row["occupied_volume"] / row["capacity"]) * 100.0)
+                        )
+                        shelf["status"] = str(row["status"]).upper()
+                    row_items = items_by_shelf.get(row["id"], [])
+                    if row_items:
+                        shelf["items"] = [
+                            {
+                                "name": it["item_name"],
+                                "class": it["item_class"],
+                                "quantity": it["quantity"],
+                                "status": str(it["status"]).upper(),
+                                "mode": "DEMO DATA" if it["status"] == "demo" else "DATABASE ITEM",
+                            }
+                            for it in row_items
+                        ]
+                        shelf["data_mode"] = "DATABASE"
+        except Exception as exc:
+            logger.warning(f"Falling back to static shelf telemetry (Supabase REST unavailable): {exc}")
+    elif is_available():
+        try:
+            with session_scope() as session:
+                if session is not None:
+                    db_shelves = {
+                        row.shelf_code: row
+                        for row in WarehouseRepository(session).list_shelves()
+                    }
+                    if db_shelves:
+                        db_synced = True
+                        for shelf in shelves:
+                            db_row = db_shelves.get(shelf["id"])
+                            if db_row is None:
+                                continue
+                            shelf["position"] = [db_row.position_x, db_row.position_y, db_row.position_z]
+                            shelf["max_volume_cm3"] = db_row.capacity
+                            if db_row.capacity > 0 and not (shelf["id"] == "B-201" and has_valid_laptop):
+                                shelf["current_utilization_pct"] = round(
+                                    min(100.0, (db_row.occupied_volume / db_row.capacity) * 100.0)
+                                )
+                                shelf["status"] = db_row.status.upper()
+                            if db_row.items:
+                                shelf["items"] = [
+                                    {
+                                        "name": item.item_name,
+                                        "class": item.item_class,
+                                        "quantity": item.quantity,
+                                        "status": item.status.upper(),
+                                        "mode": "DEMO DATA" if item.status == "demo" else "DATABASE ITEM",
+                                    }
+                                    for item in db_row.items
+                                ]
+                                shelf["data_mode"] = "DATABASE"
+        except Exception as exc:
+            logger.warning(f"Falling back to static shelf telemetry (DB unavailable): {exc}")
+
     return {
         "warehouse_id": "VL-DISTRIBUTION-HUB-01",
         "shelves": shelves,
         "total_shelves": len(shelves),
         "pipeline_item_assigned": has_valid_laptop,
+        "database_synced": db_synced,
         "allocation_status": (
             "ALLOCATION_BLOCKED: Physical metric scale uncalibrated. Centimeter dimensions required for volumetric fit."
             if (has_valid_laptop and latest_meas.get("estimated_length_cm") is None)

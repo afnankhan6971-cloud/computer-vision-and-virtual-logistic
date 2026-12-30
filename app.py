@@ -7,6 +7,7 @@ from vision_utils import get_available_models, open_camera  # sets OpenCV env va
 
 import cv2
 import numpy as np
+# pyrefly: ignore[missing-import]
 from flask import Flask, Response, jsonify, render_template, request
 from ultralytics import YOLO
 

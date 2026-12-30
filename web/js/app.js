@@ -93,6 +93,29 @@ document.addEventListener("DOMContentLoaded", () => {
     const repTotalFrames = document.getElementById("repTotalFrames");
     const repTotalSnaps = document.getElementById("repTotalSnaps");
 
+    // DOM Elements - Database Status & History
+    const dbDot = document.getElementById("dbDot");
+    const dbStatusText = document.getElementById("dbStatusText");
+    const sidebarDbDot = document.getElementById("sidebarDbDot");
+    const dbPanelBadge = document.getElementById("dbPanelBadge");
+    const dbProviderValue = document.getElementById("dbProviderValue");
+    const dbLastConnectedValue = document.getElementById("dbLastConnectedValue");
+    const dbStatOrders = document.getElementById("dbStatOrders");
+    const dbStatDetections = document.getElementById("dbStatDetections");
+    const dbStatInventory = document.getElementById("dbStatInventory");
+    const dbErrorNote = document.getElementById("dbErrorNote");
+    const btnRefreshDbStatus = document.getElementById("btnRefreshDbStatus");
+    const btnOpenDbHistory = document.getElementById("btnOpenDbHistory");
+    const dbHistoryTabs = document.getElementById("dbHistoryTabs");
+    const dbFilterInput = document.getElementById("dbFilterInput");
+    const dbStatusFilter = document.getElementById("dbStatusFilter");
+    const btnReloadDbHistory = document.getElementById("btnReloadDbHistory");
+    const dbHistoryBanner = document.getElementById("dbHistoryBanner");
+    const theadDbHistory = document.getElementById("theadDbHistory");
+    const tbodyDbHistory = document.getElementById("tbodyDbHistory");
+
+    state.dbEntity = "packing-orders";
+
     // -------------------------------------------------------------------------
     // Navigation Tabs
     // -------------------------------------------------------------------------
@@ -106,6 +129,7 @@ document.addEventListener("DOMContentLoaded", () => {
         detections: "Detections & Telemetry Registry",
         warehouse: "Virtual Logistics 3D Hub",
         reports: "System Audit & Verification Reports",
+        database: "Database Status & History",
         settings: "Pipeline & Hardware Settings",
     };
 
@@ -126,6 +150,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
             if (tab === "warehouse" && window.warehouse3D) {
                 window.warehouse3D.handleResize();
+            }
+            if (tab === "database") {
+                loadDatabaseHistory();
             }
 
             // Manage live video connections based on active tab
@@ -203,9 +230,13 @@ document.addEventListener("DOMContentLoaded", () => {
         confBadge.textContent = data.confidence_threshold.toFixed(2);
 
         // Meaningful Camera State Mapping: 'Connecting', 'Camera On', 'Camera Off', 'Camera Error'
-        if (state.isTransitioning) {
+        if (
+            state.isTransitioning
+            || data.status_message === "CAMERA_INITIALIZING"
+            || data.status_message === "CAMERA_RECOVERING"
+        ) {
             setCameraUIState("Connecting");
-        } else if (data.is_running) {
+        } else if (data.is_running && data.status_message === "CAMERA_ACTIVE") {
             setCameraUIState("Camera On");
         } else if (data.error_message || data.status_message === "CAMERA_UNAVAILABLE" || data.status_message === "CAMERA_DISCONNECTED") {
             const err = data.error_message || `Camera ${data.active_source} is unavailable.`;
@@ -275,6 +306,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
         // Reports stats
         if (repTotalFrames) repTotalFrames.textContent = data.total_frames || 0;
+
+        // Lightweight cached DB status from WebSocket telemetry
+        if (data.database) {
+            applyDatabaseStatusIndicator(data.database);
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -399,6 +435,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     async function apiStartCamera(source) {
         try {
+            const selectedSource = source || state.cameraSource || "macbook";
+            state.cameraSource = selectedSource;
             state.isTransitioning = true;
             setCameraUIState("Connecting");
             hudStatusTag.textContent = "STATUS: INITIALIZING SENSOR...";
@@ -407,7 +445,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const res = await fetch("/api/camera/start", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ source: source || state.cameraSource }),
+                body: JSON.stringify({ source: selectedSource }),
             });
             const data = await res.json();
             if (!res.ok) {
@@ -657,8 +695,269 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     // -------------------------------------------------------------------------
+    // Camera Sources Discovery
+    // -------------------------------------------------------------------------
+    async function loadCameraSources() {
+        if (!cameraSourceSelect) return;
+        try {
+            const res = await fetch("/api/camera/sources");
+            if (!res.ok) return;
+            const data = await res.json();
+            const sources = data.sources || [];
+            sources.forEach((src) => {
+                const opt = cameraSourceSelect.querySelector(`option[value="${src.id}"]`);
+                if (!opt) return;
+                const statusTag = src.status && src.status !== "AVAILABLE" ? ` [${src.status}]` : "";
+                opt.textContent = `${src.name} (Index ${src.device_index})${statusTag}`;
+            });
+        } catch (err) {
+            console.warn("Unable to refresh camera sources:", err);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Supabase PostgreSQL Status & History
+    // -------------------------------------------------------------------------
+    const dbStatusFilterOptions = {
+        "packing-orders": ["", "pending", "in_progress", "completed", "cancelled", "failed"],
+        "packing-events": ["", "correct", "incorrect", "unexpected", "missing", "skipped", "completed"],
+        "detections": [],
+        "inventory": ["", "in_stock", "reserved", "allocated", "packed", "out_of_stock", "demo"],
+        "routing-history": ["", "computed", "in_progress", "completed", "blocked", "failed"],
+        "mistake-predictions": ["", "low", "medium", "high", "critical"],
+        "snapshots": [],
+    };
+
+    function formatIsoShort(isoStr) {
+        if (!isoStr) return "Never";
+        const d = new Date(isoStr);
+        return Number.isNaN(d.getTime()) ? isoStr : d.toLocaleString();
+    }
+
+    function applyDatabaseStatusIndicator(info) {
+        const connected = Boolean(info && info.connected);
+        const configured = info ? info.configured !== false : false;
+        const label = connected ? "CONNECTED" : (configured ? "DISCONNECTED" : "UNCONFIGURED");
+
+        if (dbDot) {
+            dbDot.className = connected ? "status-indicator active" : "status-indicator";
+        }
+        if (dbStatusText) dbStatusText.textContent = label;
+        if (sidebarDbDot) {
+            sidebarDbDot.className = connected ? "live-dot" : "live-dot db-dot-off";
+        }
+        if (dbPanelBadge) {
+            dbPanelBadge.textContent = label;
+            dbPanelBadge.className = connected
+                ? "badge-status db-badge-connected"
+                : "badge-status db-badge-disconnected";
+        }
+        if (dbProviderValue && info.provider) {
+            dbProviderValue.textContent = info.provider;
+        }
+        if (dbLastConnectedValue) {
+            dbLastConnectedValue.textContent = formatIsoShort(info.last_connected_at);
+        }
+        if (dbErrorNote) {
+            if (!connected && info.last_error) {
+                dbErrorNote.textContent = info.last_error;
+                dbErrorNote.style.display = "block";
+            } else {
+                dbErrorNote.style.display = "none";
+            }
+        }
+    }
+
+    async function loadDatabaseStatus(forceHealthCheck = false) {
+        try {
+            const [healthRes, statsRes] = await Promise.all([
+                fetch(`/api/database/health?refresh=${forceHealthCheck ? "true" : "false"}`),
+                fetch("/api/database/stats"),
+            ]);
+            if (healthRes.ok) {
+                const health = await healthRes.json();
+                applyDatabaseStatusIndicator(health);
+            }
+            if (statsRes.ok) {
+                const stats = await statsRes.json();
+                if (dbStatOrders) dbStatOrders.textContent = stats.packing_orders ?? 0;
+                if (dbStatDetections) dbStatDetections.textContent = stats.detection_logs ?? 0;
+                if (dbStatInventory) dbStatInventory.textContent = stats.inventory_items ?? 0;
+                if (stats.last_connected_at && dbLastConnectedValue) {
+                    dbLastConnectedValue.textContent = formatIsoShort(stats.last_connected_at);
+                }
+            }
+        } catch (err) {
+            applyDatabaseStatusIndicator({
+                connected: false,
+                configured: true,
+                last_error: "Unable to query database health endpoint.",
+            });
+        }
+    }
+
+    function refreshDbFilterDropdown(entity) {
+        if (!dbStatusFilter) return;
+        const opts = dbStatusFilterOptions[entity] || [];
+        dbStatusFilter.innerHTML = "";
+        if (opts.length === 0) {
+            const opt = document.createElement("option");
+            opt.value = "";
+            opt.textContent = "No Status Filter";
+            dbStatusFilter.appendChild(opt);
+            dbStatusFilter.disabled = true;
+            return;
+        }
+        dbStatusFilter.disabled = false;
+        opts.forEach((val) => {
+            const opt = document.createElement("option");
+            opt.value = val;
+            opt.textContent = val ? val.toUpperCase() : "All Statuses";
+            dbStatusFilter.appendChild(opt);
+        });
+    }
+
+    function escapeHtml(value) {
+        return String(value ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+    }
+
+    function renderDbHistoryTable(entity, rows) {
+        if (!theadDbHistory || !tbodyDbHistory) return;
+        const schemas = {
+            "packing-orders": {
+                cols: ["ID", "Order Code", "Name", "Expected Items", "Status", "Created"],
+                row: (r) => [r.id, r.order_code, r.order_name, (r.expected_items || []).join(", "), r.status, formatIsoShort(r.created_at)],
+            },
+            "packing-events": {
+                cols: ["ID", "Order ID", "Detected", "Expected", "Type", "Confidence", "Created"],
+                row: (r) => [r.id, r.order_id, r.detected_item, r.expected_item || "-", r.event_type, r.confidence != null ? `${(r.confidence * 100).toFixed(1)}%` : "-", formatIsoShort(r.created_at)],
+            },
+            "detections": {
+                cols: ["ID", "Class", "Confidence", "BBox", "Model", "Created"],
+                row: (r) => [r.id, r.object_class, `${(r.confidence * 100).toFixed(1)}%`, `[${(r.bounding_box || []).join(", ")}]`, r.model_name, formatIsoShort(r.created_at)],
+            },
+            "inventory": {
+                cols: ["ID", "Name", "Class", "Qty", "Shelf ID", "Status", "Created"],
+                row: (r) => [r.id, r.item_name, r.item_class, r.quantity, r.shelf_id ?? "-", r.status, formatIsoShort(r.created_at)],
+            },
+            "routing-history": {
+                cols: ["ID", "Source", "Destination", "Distance", "Waypoints", "Status", "Created"],
+                row: (r) => [r.id, r.source_location, r.destination_shelf, Number(r.route_distance).toFixed(2), (r.waypoints || []).length, r.route_status, formatIsoShort(r.created_at)],
+            },
+            "mistake-predictions": {
+                cols: ["ID", "Predicted", "Expected", "Risk", "Confidence", "Status", "Created"],
+                row: (r) => [r.id, r.predicted_item, r.expected_item || "-", r.risk_level, `${(r.confidence * 100).toFixed(1)}%`, r.prediction_status, formatIsoShort(r.created_at)],
+            },
+            "snapshots": {
+                cols: ["ID", "Filename", "Path", "Source", "Created"],
+                row: (r) => [r.id, r.filename, r.file_path, (r.metadata && r.metadata.source) || "-", formatIsoShort(r.created_at)],
+            },
+        };
+
+        const schema = schemas[entity];
+        if (!schema) return;
+
+        theadDbHistory.innerHTML = `<tr>${schema.cols.map((c) => `<th>${escapeHtml(c)}</th>`).join("")}</tr>`;
+        if (!rows || rows.length === 0) {
+            tbodyDbHistory.innerHTML = `<tr class="empty-row"><td colspan="${schema.cols.length}">No records found in ${escapeHtml(entity)}.</td></tr>`;
+            return;
+        }
+
+        tbodyDbHistory.innerHTML = rows
+            .map((r) => `<tr>${schema.row(r).map((v) => `<td>${escapeHtml(v)}</td>`).join("")}</tr>`)
+            .join("");
+    }
+
+    async function loadDatabaseHistory() {
+        const entity = state.dbEntity || "packing-orders";
+        const filterText = (dbFilterInput ? dbFilterInput.value.trim() : "");
+        const statusVal = (dbStatusFilter ? dbStatusFilter.value : "");
+        const params = new URLSearchParams({ limit: "100" });
+
+        if (statusVal) {
+            if (entity === "packing-orders" || entity === "inventory") params.set("status", statusVal);
+            else if (entity === "packing-events") params.set("event_type", statusVal);
+            else if (entity === "routing-history") params.set("route_status", statusVal);
+            else if (entity === "mistake-predictions") params.set("risk_level", statusVal);
+        }
+        if (filterText) {
+            if (entity === "detections") params.set("object_class", filterText);
+            else if (entity === "inventory") params.set("item_class", filterText);
+            else if (entity === "routing-history") params.set("destination_shelf", filterText);
+        }
+
+        try {
+            const res = await fetch(`/api/database/${entity}?${params.toString()}`);
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                if (dbHistoryBanner) {
+                    dbHistoryBanner.textContent = err.detail || "Supabase PostgreSQL is disconnected.";
+                    dbHistoryBanner.style.display = "block";
+                }
+                renderDbHistoryTable(entity, []);
+                return;
+            }
+            if (dbHistoryBanner) dbHistoryBanner.style.display = "none";
+            let rows = await res.json();
+            if (filterText && !["detections", "inventory", "routing-history"].includes(entity)) {
+                const needle = filterText.toLowerCase();
+                rows = rows.filter((r) => JSON.stringify(r).toLowerCase().includes(needle));
+            }
+            renderDbHistoryTable(entity, rows);
+        } catch (err) {
+            if (dbHistoryBanner) {
+                dbHistoryBanner.textContent = "Failed to load database history.";
+                dbHistoryBanner.style.display = "block";
+            }
+            renderDbHistoryTable(entity, []);
+        }
+    }
+
+    if (btnRefreshDbStatus) {
+        btnRefreshDbStatus.addEventListener("click", () => loadDatabaseStatus(true));
+    }
+    if (btnOpenDbHistory) {
+        btnOpenDbHistory.addEventListener("click", () => {
+            const navBtn = document.getElementById("navDatabase");
+            if (navBtn) navBtn.click();
+        });
+    }
+    if (dbHistoryTabs) {
+        dbHistoryTabs.querySelectorAll("button[data-entity]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                dbHistoryTabs.querySelectorAll("button").forEach((b) => b.classList.remove("active"));
+                btn.classList.add("active");
+                state.dbEntity = btn.getAttribute("data-entity");
+                refreshDbFilterDropdown(state.dbEntity);
+                loadDatabaseHistory();
+            });
+        });
+    }
+    if (btnReloadDbHistory) {
+        btnReloadDbHistory.addEventListener("click", loadDatabaseHistory);
+    }
+    if (dbStatusFilter) {
+        dbStatusFilter.addEventListener("change", loadDatabaseHistory);
+    }
+    if (dbFilterInput) {
+        let dbFilterTimer = null;
+        dbFilterInput.addEventListener("input", () => {
+            clearTimeout(dbFilterTimer);
+            dbFilterTimer = setTimeout(loadDatabaseHistory, 250);
+        });
+    }
+
+    // -------------------------------------------------------------------------
     // Bootstrap & Initialization
     // -------------------------------------------------------------------------
+    refreshDbFilterDropdown(state.dbEntity);
     connectWebSocket();
+    loadCameraSources();
     loadSnapshots();
+    loadDatabaseStatus(true);
+    setInterval(() => loadDatabaseStatus(false), 15000);
 });

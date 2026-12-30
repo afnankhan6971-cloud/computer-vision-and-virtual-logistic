@@ -11,6 +11,10 @@ class AppConfig:
     frame_width: int = 1280
     frame_height: int = 720
     fps_target: int = 30
+    camera_warmup_timeout_sec: float = 5.0
+    camera_init_retries: int = 2
+    camera_retry_delay_sec: float = 0.5
+    camera_max_recovery_attempts: int = 2
 
     # Model settings
     # Defaulting to yolov8n.pt (Nano model: fast, light, ~6MB download)

@@ -77,6 +77,15 @@
                     </svg>
                     <span>Reports</span>
                 </button>
+                <button class="nav-item" data-tab="database" id="navDatabase">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <ellipse cx="12" cy="5" rx="9" ry="3"/>
+                        <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/>
+                        <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>
+                    </svg>
+                    <span>Database</span>
+                    <span class="live-dot db-dot-off" id="sidebarDbDot"></span>
+                </button>
                 <button class="nav-item" data-tab="settings" id="navSettings">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <circle cx="12" cy="12" r="3"/>
@@ -117,6 +126,11 @@
                     <div class="status-pill" id="pipelineStatusPill" title="Inference Pipeline">
                         <span class="status-indicator active" id="pipelineDot"></span>
                         <span class="status-label">AI: <strong id="yoloDeviceBadge">CPU</strong> (<span id="confBadge">0.25</span>)</span>
+                    </div>
+
+                    <div class="status-pill" id="databaseStatusPill" title="Supabase PostgreSQL Connection">
+                        <span class="status-indicator" id="dbDot"></span>
+                        <span class="status-label">DB: <strong id="dbStatusText">CHECKING</strong></span>
                     </div>
                 </div>
             </header>
@@ -315,6 +329,43 @@
                         <div class="empty-gallery">No snapshots captured in this session yet. Click 'Snapshot' to capture one.</div>
                     </div>
                 </div>
+
+                <!-- COMPACT DATABASE STATUS INDICATOR PANEL -->
+                <div class="panel db-status-panel" id="dbStatusPanel">
+                    <div class="panel-header">
+                        <div class="panel-title-group">
+                            <h3>Supabase PostgreSQL Status</h3>
+                            <span class="badge-status db-badge-disconnected" id="dbPanelBadge">DISCONNECTED</span>
+                        </div>
+                        <div class="db-panel-actions">
+                            <button class="btn btn-ghost-sm" id="btnRefreshDbStatus">Refresh</button>
+                            <button class="btn btn-ghost-sm" id="btnOpenDbHistory">View History</button>
+                        </div>
+                    </div>
+                    <div class="db-status-grid">
+                        <div class="db-stat-item">
+                            <span class="db-stat-label">Provider</span>
+                            <strong class="db-stat-value mono" id="dbProviderValue">Supabase PostgreSQL</strong>
+                        </div>
+                        <div class="db-stat-item">
+                            <span class="db-stat-label">Last Connected</span>
+                            <strong class="db-stat-value mono" id="dbLastConnectedValue">Never</strong>
+                        </div>
+                        <div class="db-stat-item">
+                            <span class="db-stat-label">Packing Orders</span>
+                            <strong class="db-stat-value mono text-cyan" id="dbStatOrders">0</strong>
+                        </div>
+                        <div class="db-stat-item">
+                            <span class="db-stat-label">Saved Detections</span>
+                            <strong class="db-stat-value mono text-cyan" id="dbStatDetections">0</strong>
+                        </div>
+                        <div class="db-stat-item">
+                            <span class="db-stat-label">Inventory Items</span>
+                            <strong class="db-stat-value mono text-cyan" id="dbStatInventory">0</strong>
+                        </div>
+                    </div>
+                    <div class="db-error-note" id="dbErrorNote" style="display: none;"></div>
+                </div>
             </section>
 
             <!-- ==================== VIEW 2: LIVE FEED ONLY ==================== -->
@@ -455,6 +506,45 @@
                             <div class="chip-success">✔ Hardcoded Dimensions Guard: ACTIVE</div>
                             <div class="chip-success">✔ Non-Coplanar Suppression: ACTIVE</div>
                         </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== VIEW 5B: DATABASE HISTORY ==================== -->
+            <section class="content-view" id="view-database">
+                <div class="panel db-history-panel">
+                    <div class="panel-header db-history-header">
+                        <div class="panel-title-group">
+                            <h2>Database History</h2>
+                            <span class="panel-sub">Persisted records from Supabase PostgreSQL</span>
+                        </div>
+                        <div class="db-history-controls">
+                            <input type="text" id="dbFilterInput" class="select-input db-filter-input" placeholder="Filter by class, shelf, or code...">
+                            <select id="dbStatusFilter" class="select-input">
+                                <option value="">All Statuses</option>
+                            </select>
+                            <button class="btn btn-ghost-sm" id="btnReloadDbHistory">Refresh</button>
+                        </div>
+                    </div>
+                    <div class="db-tabs" id="dbHistoryTabs">
+                        <button class="filter-btn active" data-entity="packing-orders">Packing Orders</button>
+                        <button class="filter-btn" data-entity="packing-events">Packing Events</button>
+                        <button class="filter-btn" data-entity="detections">Detections</button>
+                        <button class="filter-btn" data-entity="inventory">Inventory</button>
+                        <button class="filter-btn" data-entity="routing-history">Routing History</button>
+                        <button class="filter-btn" data-entity="mistake-predictions">Mistake Predictions</button>
+                        <button class="filter-btn" data-entity="snapshots">Snapshots</button>
+                    </div>
+                    <div class="db-banner-offline" id="dbHistoryBanner" style="display: none;"></div>
+                    <div class="table-container-large">
+                        <table class="data-table" id="tableDbHistory">
+                            <thead id="theadDbHistory"></thead>
+                            <tbody id="tbodyDbHistory">
+                                <tr class="empty-row">
+                                    <td>Select a record type to load Supabase PostgreSQL history.</td>
+                                </tr>
+                            </tbody>
+                        </table>
                     </div>
                 </div>
             </section>

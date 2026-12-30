@@ -1172,8 +1172,139 @@ body.dark-theme {
     color: var(--text-muted);
 }
 
+/* ==========================================================================
+   SUPABASE POSTGRESQL STATUS & HISTORY
+   ========================================================================== */
+.db-dot-off {
+    background-color: var(--rose-danger);
+    box-shadow: 0 0 6px rgba(244, 63, 94, 0.5);
+}
+
+.db-status-panel {
+    margin-top: 20px;
+}
+
+.db-panel-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.db-badge-connected {
+    background: rgba(16, 185, 129, 0.18) !important;
+    color: var(--emerald-green) !important;
+    border-color: rgba(16, 185, 129, 0.35) !important;
+}
+
+.db-badge-disconnected {
+    background: rgba(244, 63, 94, 0.16) !important;
+    color: var(--rose-danger) !important;
+    border-color: rgba(244, 63, 94, 0.35) !important;
+}
+
+.db-status-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 14px;
+    padding: 16px 20px;
+}
+
+.db-stat-item {
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.db-stat-label {
+    font-size: 11px;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+}
+
+.db-stat-value {
+    font-size: 13.5px;
+    color: #fff;
+}
+
+.db-error-note {
+    margin: 0 20px 14px;
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    background: rgba(245, 158, 11, 0.08);
+    color: #fcd34d;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+}
+
+.db-history-header {
+    flex-wrap: wrap;
+}
+
+.db-history-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.db-filter-input {
+    min-width: 220px;
+}
+
+.db-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.filter-btn {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-muted);
+    padding: 5px 11px;
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    cursor: pointer;
+    font-family: var(--font-ui);
+    transition: all 0.15s ease;
+}
+
+.filter-btn:hover {
+    color: #fff;
+    border-color: var(--border-focus);
+}
+
+.filter-btn.active {
+    background: rgba(0, 242, 254, 0.14);
+    border-color: var(--cyan-primary);
+    color: var(--cyan-primary);
+    font-weight: 600;
+}
+
+.db-banner-offline {
+    margin: 12px 20px 0;
+    padding: 10px 14px;
+    border-radius: var(--radius-sm);
+    background: rgba(244, 63, 94, 0.12);
+    border: 1px solid rgba(244, 63, 94, 0.35);
+    color: #fda4af;
+    font-size: 12px;
+    font-family: var(--font-mono);
+}
+
 /* Responsive */
 @media (max-width: 1100px) {
+    .db-status-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
     .workspace-grid {
         grid-template-columns: 1fr;
     }
